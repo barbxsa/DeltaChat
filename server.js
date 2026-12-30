@@ -33,8 +33,22 @@ if (process.env.TURN_URL) {
 const scrypt = promisify(crypto.scrypt);
 const clean = (value, max) => String(value ?? '').trim().slice(0, max);
 const sha256 = (text) => crypto.createHash('sha256').update(text).digest('hex');
-// Quem está online, pelo id do usuário (o nome e a foto o navegador já tem)
-const online = () => [...new Set([...clients.values()].map((c) => c.user.id))];
+// Quem está online e com qual status: [{ id, status }]. Invisível não aparece.
+// "Online" vira "Ausente" quando todas as abas da pessoa estão paradas há um tempo.
+const STATUSES = new Set(['online', 'idle', 'dnd', 'invisible']);
+function online() {
+  const byUser = new Map();
+  for (const client of clients.values()) {
+    const entry = byUser.get(client.user.id) || { status: client.user.status, idle: true };
+    entry.idle &&= Boolean(client.idle);
+    byUser.set(client.user.id, entry);
+  }
+  return [...byUser].filter(([, e]) => e.status !== 'invisible')
+    .map(([id, e]) => ({ id, status: e.status === 'online' && e.idle ? 'idle' : e.status }));
+}
+
+// O que os outros veem de um usuário: sem o status escolhido (que pode ser "invisível")
+const publicUser = ({ status, ...user }) => user;
 
 // ---- Senhas e sessões ----
 async function hashPassword(password) {
@@ -162,7 +176,7 @@ const MAX_IMAGE = 8 * 1024 * 1024; // 8 MB por imagem (dá para GIF de perfil)
 // Atualiza o usuário em todas as abas abertas e avisa todo mundo
 function userChanged(user) {
   for (const client of clients.values()) if (client.user.id === user.id) client.user = user;
-  broadcast('user', user);
+  broadcast('user', publicUser(user));
   if (voice.size) voiceChanged(); // a lista da call leva o nome
 }
 
@@ -267,7 +281,7 @@ async function handle(req, res) {
       throw error;
     }
     await startSession(req, res, user);
-    broadcast('user', user);
+    broadcast('user', publicUser(user));
     return reply(res, 201, { user });
   }
 
@@ -307,7 +321,7 @@ async function handle(req, res) {
     const id = crypto.randomUUID();
     clients.set(res, { id, user });
     send(res, 'init', {
-      id, user, channels, users, iceServers,
+      id, user, channels, users: users.map(publicUser), iceServers,
       shares: [...shares].map(([channel, share]) => ({ channel, share })),
       voice: voiceState(),
     });
@@ -333,6 +347,16 @@ async function handle(req, res) {
       'X-Content-Type-Options': 'nosniff',
     });
     return res.end(file.data);
+  }
+
+  // Status escolhido: online, ausente, não perturbe ou invisível
+  if (route === 'POST /status') {
+    const body = await readJson(req);
+    if (!STATUSES.has(body.status)) return reply(res, 400, { error: 'Status inválido' });
+    const updated = await db.updateStatus(user.id, body.status);
+    for (const client of clients.values()) if (client.user.id === user.id) client.user = updated;
+    broadcast('online', online());
+    return reply(res, 200, { user: updated });
   }
 
   // Nome, "sobre mim", cor do perfil e remover foto ou capa
@@ -496,7 +520,7 @@ async function handle(req, res) {
   }
 
   // As ações abaixo vêm de uma aba específica: confere se a aba é mesmo deste usuário
-  const body = ['POST /share', 'POST /signal', 'POST /voice'].includes(route) ? await readJson(req) : null;
+  const body = ['POST /share', 'POST /signal', 'POST /voice', 'POST /presence'].includes(route) ? await readJson(req) : null;
   const client = body && findClient(body.from)?.[1];
   if (body && client?.user.id !== user.id) return reply(res, 400, { error: 'Conexão não encontrada. Recarregue a página.' });
 
@@ -517,6 +541,16 @@ async function handle(req, res) {
     shares.set(body.channel, share);
     broadcast('share', { channel: body.channel, share });
     return reply(res, 201, {});
+  }
+
+  // A aba avisa se a pessoa está parada (sem mexer no mouse ou teclado)
+  if (route === 'POST /presence') {
+    const idle = Boolean(body.idle);
+    if (client.idle !== idle) {
+      client.idle = idle;
+      broadcast('online', online());
+    }
+    return reply(res, 200, {});
   }
 
   // Entrar, sair ou mudar o microfone numa call. channel: null sai da call.

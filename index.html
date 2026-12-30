@@ -82,8 +82,23 @@
   .avatar { position:relative; flex:none; width:32px; height:32px; border-radius:50%; display:grid; place-items:center; color:#fff; font-weight:600; font-size:13px; user-select:none; }
   .avatar.photo { background:none !important; }
   .avatar img { width:100%; height:100%; border-radius:50%; object-fit:cover; display:block; }
-  .avatar.dot::after { content:""; position:absolute; right:-2px; bottom:-2px; width:10px; height:10px; border-radius:50%; background:var(--green); border:3px solid var(--side); }
-  #userPanel .avatar.dot::after { border-color:#232428; }
+  .avatar.dot::after { content:""; box-sizing:content-box; position:absolute; right:-3px; bottom:-3px; width:10px; height:10px; border-radius:50%; background:var(--green); border:3px solid var(--ring, var(--side)); }
+  /* Formatos do status, como no Discord: lua para ausente, traço para não perturbe, anel para offline */
+  .avatar.dot.idle::after, .sdot.idle { background:radial-gradient(circle at 22% 22%, var(--ring, var(--side)) 0 38%, #f0b232 41%); }
+  .avatar.dot.dnd::after, .sdot.dnd { background:linear-gradient(var(--ring, var(--side)), var(--ring, var(--side))) center / 62% 24% no-repeat, #f23f43; }
+  .avatar.dot.offline::after, .avatar.dot.invisible::after, .sdot.offline, .sdot.invisible { background:radial-gradient(circle, var(--ring, var(--side)) 0 34%, #80848e 37%); }
+  .sdot { flex:none; width:12px; height:12px; border-radius:50%; background:var(--green); }
+  #userPanel { --ring:#232428; }
+  #userPanel #myAvatar { cursor:pointer; }
+  .member.offline { opacity:.4; }
+  .member.offline:hover { opacity:1; }
+  #statusMenu { position:fixed; z-index:35; width:270px; padding:8px; border-radius:8px; background:#111214; box-shadow:0 8px 24px rgba(0,0,0,.5); --ring:#111214; }
+  #statusMenu button { width:100%; display:flex; align-items:center; gap:12px; padding:8px 10px; border-radius:4px; color:var(--text); text-align:left; }
+  #statusMenu button:hover { background:var(--accent); color:#fff; --ring:var(--accent); }
+  #statusMenu strong { display:block; font-size:14px; font-weight:500; }
+  #statusMenu small { display:block; font-size:12px; opacity:.75; }
+  #statusMenu .current { margin-left:auto; font-size:12px; }
+  #statusMenu hr { margin:6px 4px; border:0; height:1px; background:var(--line); }
 
   main { flex:1; min-width:0; display:flex; flex-direction:column; background:var(--main); }
   header { height:48px; flex:none; display:flex; align-items:center; gap:8px; padding:0 8px 0 16px; box-shadow:0 1px 0 rgba(0,0,0,.2), 0 1.5px 0 rgba(0,0,0,.05); z-index:1; }
@@ -268,7 +283,8 @@
   .profile-card .banner.photo { height:120px; }
   .profile-card .pic { position:relative; margin:-46px 0 0 14px; width:92px; height:92px; border-radius:50%; background:#111214; padding:6px; }
   .profile-card .pic .avatar { width:80px; height:80px; font-size:28px; }
-  .profile-card .pic .avatar.dot::after { width:18px; height:18px; right:0; bottom:0; border:4px solid #111214; }
+  .profile-card { --ring:#111214; }
+  .profile-card .pic .avatar.dot::after { width:16px; height:16px; right:-2px; bottom:-2px; border-width:5px; }
   .profile-card .body { margin:8px 12px 12px; padding:12px; border-radius:8px; background:var(--rail); }
   .profile-card h3 { margin:0; display:flex; align-items:center; gap:8px; color:var(--bright); font-size:20px; font-weight:700; overflow-wrap:anywhere; }
   .profile-card .admin { font-size:12px; font-weight:600; color:#f0b232; display:inline-flex; align-items:center; gap:4px; }
@@ -367,7 +383,7 @@
     </div>
     <div id="userPanel">
       <div id="myAvatar" class="avatar dot"></div>
-      <div class="who" id="myProfile" title="Editar perfil"><strong id="myName"></strong><small>Online</small></div>
+      <div class="who" id="myProfile" title="Editar perfil"><strong id="myName"></strong><small id="myStatusText">Online</small></div>
       <button id="mute" class="icon-btn" title="Silenciar" aria-label="Silenciar"><i class="fa-solid fa-microphone"></i></button>
       <button id="deafen" class="icon-btn" title="Ensurdecer" aria-label="Ensurdecer"><i class="fa-solid fa-headphones"></i></button>
       <button id="editProfile" class="icon-btn" title="Editar perfil" aria-label="Editar perfil"><i class="fa-solid fa-gear"></i></button>
@@ -422,6 +438,7 @@
 <div id="audios" hidden></div>
 <div id="card" hidden></div>
 <div id="picker" hidden></div>
+<div id="statusMenu" hidden></div>
 <div id="dropZone" hidden><div><i class="fa-solid fa-image"></i><span id="dropText">Solte para enviar</span></div></div>
 <div id="lightbox" hidden><img alt=""><a target="_blank" rel="noopener noreferrer">Abrir original</a></div>
 
@@ -548,7 +565,25 @@ function initials(name) {
 const mediaUrl = (id) => '/media/' + id;
 
 // Avatar: a foto da pessoa, se tiver; senão as iniciais numa cor tirada do nome
+// ---- Status ----
+const STATUS_INFO = {
+  online: ['Online', ''],
+  idle: ['Ausente', 'Também liga sozinho depois de 10 minutos parado'],
+  dnd: ['Não perturbe', 'Menções não tocam som'],
+  invisible: ['Invisível', 'Você aparece offline, mas usa tudo normalmente'],
+  offline: ['Offline', ''],
+};
+let presence = new Map(); // id -> status de quem está online (vem do servidor)
+let idleNow = false;      // eu estou parado há mais de 10 minutos?
+
+function myStatus() {
+  const chosen = me?.status || 'online';
+  return chosen === 'online' && idleNow ? 'idle' : chosen;
+}
+const statusOf = (userId) => (userId === me?.id ? myStatus() : presence.get(userId) || 'offline');
+
 function avatar(name, extra = '', userId = 0) {
+  if (extra.includes('dot')) extra += ' ' + statusOf(userId);
   const photo = profiles.get(userId)?.avatar;
   const node = el('div', photo ? '' : initials(name), 'avatar ' + extra + (photo ? ' photo' : ''));
   if (photo) {
@@ -617,8 +652,67 @@ $('#login form').onsubmit = async (e) => {
 
 function drawMe() {
   $('#myName').textContent = me.name;
-  $('#myAvatar').replaceWith(Object.assign(avatar(me.name, 'dot', me.id), { id: 'myAvatar' }));
+  $('#myStatusText').textContent = STATUS_INFO[myStatus()][0];
+  const face = Object.assign(avatar(me.name, 'dot', me.id), { id: 'myAvatar', title: 'Mudar status' });
+  face.removeAttribute('aria-hidden');
+  face.setAttribute('role', 'button');
+  face.onclick = (e) => { e.stopPropagation(); openStatusMenu(face.getBoundingClientRect()); };
+  $('#myAvatar').replaceWith(face);
 }
+
+function openStatusMenu(rect) {
+  const menu = $('#statusMenu');
+  const items = ['online', 'idle', 'dnd', 'invisible'].map((key) => {
+    const button = el('button', '');
+    button.type = 'button';
+    const text = el('span');
+    text.append(el('strong', STATUS_INFO[key][0]));
+    if (STATUS_INFO[key][1]) text.append(el('small', STATUS_INFO[key][1]));
+    button.append(el('span', '', 'sdot ' + key), text);
+    if ((me.status || 'online') === key) button.append(Object.assign(icon('fa-check'), { className: 'fa-solid fa-check current' }));
+    button.onclick = () => chooseStatus(key);
+    return button;
+  });
+  const edit = el('button', '');
+  edit.type = 'button';
+  edit.append(icon('fa-pen'), el('strong', 'Editar perfil'));
+  edit.onclick = () => { menu.hidden = true; openProfile(); };
+  menu.replaceChildren(...items, el('hr'), edit);
+  menu.hidden = false;
+  menu.style.left = Math.max(8, rect.left - 4) + 'px';
+  menu.style.top = Math.max(8, rect.top - menu.offsetHeight - 10) + 'px';
+}
+document.addEventListener('click', (e) => { if (!$('#statusMenu').contains(e.target)) $('#statusMenu').hidden = true; });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') $('#statusMenu').hidden = true; });
+
+async function chooseStatus(status) {
+  $('#statusMenu').hidden = true;
+  const data = await post('/status', { status });
+  if (!data) return;
+  me = data.user;
+  setProfiles([me]);
+  drawMe();
+  drawMembers();
+}
+
+// Ausente sozinho: 10 minutos sem mexer no mouse ou no teclado (menos quando está numa call)
+const IDLE_MS = 10 * 60 * 1000;
+let lastActive = Date.now();
+function checkIdle() {
+  const idle = !myVoice && Date.now() - lastActive > IDLE_MS;
+  if (idle === idleNow || !myId) return;
+  idleNow = idle;
+  sendPresence();
+  drawMe();
+  drawMembers();
+}
+const sendPresence = () => fetch('/presence', {
+  method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ from: myId, idle: idleNow }),
+}).catch(() => {});
+for (const type of ['mousemove', 'mousedown', 'keydown', 'touchstart', 'wheel']) {
+  addEventListener(type, () => { lastActive = Date.now(); if (idleNow) checkIdle(); }, { passive: true });
+}
+setInterval(checkIdle, 15000);
 
 $('#logout').onclick = async () => {
   if (!await confirmAction('Sair', 'Tem certeza de que quer sair da sua conta?', 'Sair')) return;
@@ -664,8 +758,10 @@ function connect() {
     channels = data.channels;
     profiles = new Map();
     setProfiles(data.users);
-    me = profiles.get(me.id) || me;
+    me = { ...(profiles.get(me.id) || me), status: data.user.status };
+    profiles.set(me.id, me);
     drawMe();
+    if (idleNow) sendPresence(); // conexão nova: avisa de novo que estou parado
     iceServers = data.iceServers;
     voiceMembers = data.voice.members;
     voiceRev = data.voice.rev;
@@ -690,7 +786,7 @@ function connect() {
   });
   on('user', (user) => {
     setProfiles([user]);
-    if (user.id === me.id) { me = user; drawMe(); }
+    if (user.id === me.id) { me = { ...user, status: me.status }; profiles.set(me.id, me); drawMe(); }
     redrawPeople();
   });
   on('channel-deleted', ({ id }) => {
@@ -719,7 +815,11 @@ function connect() {
     if (id === current) { stopWatching(); drawScreen(); }
   });
   on('signal', handleSignal);
-  on('online', (ids) => { onlineIds = ids; drawMembers(); });
+  on('online', (list) => {
+    presence = new Map(list.map((p) => [p.id, p.status]));
+    onlineIds = list.map((p) => p.id);
+    drawMembers();
+  });
   on('message-edited', ({ id, channel: where, text, editedAt }) => {
     const message = history.get(where)?.list.find((m) => m.id === id);
     if (!message) return;
@@ -749,7 +849,7 @@ function connect() {
     cached?.list.push(message);
     if (mentionsMe(message) && message.userId !== me.id && (message.channel !== current || document.hidden)) {
       mentionCount.set(message.channel, (mentionCount.get(message.channel) || 0) + 1);
-      beep(SOUNDS.mention);
+      if (myStatus() !== 'dnd') beep(SOUNDS.mention);
       drawTitle();
     }
     if (message.channel !== current) { unread.add(message.channel); return drawChannels(); }
@@ -1233,14 +1333,20 @@ document.addEventListener('visibilitychange', () => {
 });
 
 function drawMembers() {
-  const people = onlineIds.map((id) => profiles.get(id)).filter(Boolean)
-    .sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
-  const items = people.map((user) => {
-    const row = el('div', '', 'member');
-    row.append(avatar(user.name, 'dot', user.id), el('span', user.name));
-    return clickable(row, user.id);
-  });
-  $('#members').replaceChildren(el('h3', 'Online — ' + people.length), ...items);
+  const byName = (a, b) => a.name.localeCompare(b.name, 'pt-BR');
+  const all = [...profiles.values()];
+  const visible = (user) => !['offline', 'invisible'].includes(statusOf(user.id));
+  const row = (user) => {
+    const item = el('div', '', 'member' + (visible(user) ? '' : ' offline'));
+    item.append(avatar(user.name, 'dot', user.id), el('span', user.name));
+    return clickable(item, user.id);
+  };
+  const on = all.filter(visible).sort(byName);
+  const off = all.filter((user) => !visible(user)).sort(byName);
+  $('#members').replaceChildren(
+    el('h3', 'Online — ' + on.length), ...on.map(row),
+    ...(off.length ? [el('h3', 'Offline — ' + off.length), ...off.map(row)] : []),
+  );
 }
 
 // Alguém mudou nome ou foto: redesenha onde as pessoas aparecem
@@ -1259,7 +1365,7 @@ function profileCard(user, options = {}) {
   const banner = el('div', '', 'banner' + (user.banner ? ' photo' : ''));
   if (user.banner) banner.style.backgroundImage = `url("${options.bannerUrl || mediaUrl(user.banner)}")`;
   const pic = el('div', '', 'pic');
-  const face = avatar(user.name, onlineIds.includes(user.id) || options.preview ? 'dot' : '', user.id);
+  const face = avatar(user.name, 'dot', user.id);
   if (options.avatarUrl) {
     face.className = 'avatar photo dot';
     face.replaceChildren(Object.assign(document.createElement('img'), { src: options.avatarUrl, alt: '' }));

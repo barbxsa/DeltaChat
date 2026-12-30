@@ -122,6 +122,7 @@ async function connect() {
   await addColumn('users', 'banner_id', 'BIGINT UNSIGNED NULL');
   await addColumn('users', 'color', 'CHAR(7) NULL');
   await addColumn('users', 'bio', 'VARCHAR(190) NULL');
+  await addColumn('users', 'status', "VARCHAR(10) NOT NULL DEFAULT 'online'");
   await addColumn('messages', 'attachments', 'TEXT NULL'); // JSON: [{ id, w, h }] das imagens da mensagem
   const [[{ total }]] = await pool.query('SELECT COUNT(*) AS total FROM channels');
   if (total === 0) {
@@ -140,7 +141,7 @@ const query = async (sql, params) => (await pool.query(sql, params))[0];
 
 // ---- Usuários e sessões ----
 // O que todo mundo pode ver de um usuário
-const USER_FIELDS = 'u.id, u.name, u.is_admin, u.avatar_id, u.banner_id, u.color, u.bio, u.created_at';
+const USER_FIELDS = 'u.id, u.name, u.is_admin, u.avatar_id, u.banner_id, u.color, u.bio, u.created_at, u.status';
 const toUser = (row) => row && ({
   id: row.id,
   name: row.name,
@@ -150,6 +151,7 @@ const toUser = (row) => row && ({
   color: row.color,
   bio: row.bio || '',
   since: row.created_at.getTime(),
+  status: row.status || 'online', // o escolhido; o servidor não mostra "invisível" para os outros
 });
 
 async function createUser(name, passwordHash) {
@@ -186,6 +188,11 @@ async function setUserImage(userId, kind, mime, data) {
   await query(`UPDATE users SET ${column} = ? WHERE id = ?`, [mediaId, userId]);
   if (old?.media) await query('DELETE FROM media WHERE id = ?', [old.media]);
   return getUser(userId);
+}
+
+async function updateStatus(id, status) {
+  await query('UPDATE users SET status = ? WHERE id = ?', [status, id]);
+  return getUser(id);
 }
 
 const getMedia = async (id) => (await query('SELECT mime, data FROM media WHERE id = ?', [id]))[0];
@@ -344,7 +351,7 @@ async function deleteMessage(message) {
 }
 
 module.exports = {
-  connect, createUser, getUser, updateProfile, setUserImage, getMedia, deleteChannel,
+  connect, createUser, getUser, updateProfile, updateStatus, setUserImage, getMedia, deleteChannel,
   findUserByName, createSession, findSessionUser, deleteSession,
   deleteExpiredSessions, listChannels, createChannel, listUsers, countChannels, listMessages, createMessage, getMessage, editMessage, deleteMessage, saveAttachment, ownedMedia, setReaction, countReactionKinds,
 };
