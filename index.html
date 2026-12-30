@@ -174,6 +174,15 @@
   #replyBar button:hover { color:var(--bright); }
   #send:has(#replyBar:not([hidden])) .box, #send:has(#replyBar:not([hidden])) #pending { border-radius:0 0 8px 8px; }
   #send:has(#replyBar:not([hidden])) #pending:not(:empty) ~ .box { border-radius:0 0 8px 8px; }
+  .msg .text strong { font-weight:700; }
+  .inline-code { padding:0 .2em; border-radius:4px; background:#2b2d31; font-family:Consolas, 'Courier New', monospace; font-size:85%; }
+  .code-block { margin:6px 0 2px; padding:8px 10px; max-width:90%; border:1px solid #1e1f22; border-radius:4px; background:#2b2d31; font-family:Consolas, 'Courier New', monospace; font-size:13.5px; line-height:1.45; white-space:pre-wrap; overflow-wrap:anywhere; }
+  .quote { position:relative; margin:2px 0; padding:0 0 0 14px; }
+  .quote::before { content:""; position:absolute; left:0; top:0; bottom:0; width:4px; border-radius:4px; background:#4e5058; }
+  .spoiler { padding:0 2px; border-radius:4px; background:#1e1f22; color:transparent; cursor:pointer; }
+  .spoiler:hover { background:#18191c; }
+  .spoiler:not(.revealed) * { color:transparent !important; background:transparent !important; }
+  .spoiler.revealed { background:rgba(255,255,255,.08); color:inherit; cursor:auto; }
   .msg .edited { margin-left:4px; font-size:11px; color:var(--muted); white-space:nowrap; }
   .msg.editing { background:#2e3035; }
   .edit-box { margin:4px 0 2px; padding:0 12px; border-radius:8px; background:var(--input); }
@@ -991,19 +1000,112 @@ const mentionsMe = (message) => message.text.includes(`<@${me.id}>`)
   || (message.reply?.userId === me.id && message.userId !== me.id);
 
 // Menções ficam guardadas como <@id> e aparecem como @Nome
-function addText(node, text) {
+function addMentions(node, text) {
   text.split(/<@(\d+)>/).forEach((part, i) => {
     if (i % 2) node.append(el('span', '@' + (users.get(Number(part)) || 'desconhecido'), 'mention'));
     else addLinks(node, part);
   });
 }
 
+// ---- Formatação: **negrito**, *itálico*, ~~riscado~~, `código`, ```bloco```, ||spoiler|| e > citação ----
+// Tudo vira elementos montados um a um (nunca HTML a partir do texto).
+const URL_RE = /https?:\/\/[^\s<>"]+/g;
+const LINK_TAIL = /[.,;:!?)\]*_~|`]+$/; // o que no fim de um endereço é pontuação ou formatação
+const INLINE = [ // na ordem de prioridade quando dois começam no mesmo lugar
+  ['code', /`([^`\n]+)`/],
+  ['spoiler', /\|\|([\s\S]+?)\|\|/],
+  ['bold', /\*\*([\s\S]+?)\*\*/],
+  ['strike', /~~([\s\S]+?)~~/],
+  ['italic', /\*([^*\s](?:[\s\S]*?[^*\s])?)\*|(?<![\p{L}\p{N}])_([^_\s](?:[\s\S]*?[^_\s])?)_(?![\p{L}\p{N}])/u],
+];
+const INLINE_TAG = { bold: 'strong', italic: 'em', strike: 's', spoiler: 'span' };
+
+function addText(node, text) {
+  // links viram marcadores antes, para * e _ dentro de um endereço não virarem formatação
+  const links = [];
+  const safe = text.replace(URL_RE, (url) => {
+    const tail = url.match(LINK_TAIL)?.[0] || ''; // **link** : os asteriscos do fim não são do endereço
+    return `\uE000${links.push(url.slice(0, url.length - tail.length)) - 1}\uE001${tail}`;
+  });
+  const unlink = (part) => part.replace(/\uE000(\d+)\uE001/g, (all, i) => links[i]);
+  // blocos de código primeiro: dentro deles nada é formatado
+  const parts = safe.split(/```(?:[\w+-]{1,20}\n)?\n?([\s\S]*?)```/);
+  parts.forEach((part, i) => {
+    if (i % 2) return node.append(el('pre', unlink(part).replace(/\n$/, ''), 'code-block'));
+    // a quebra de linha colada no bloco não vira linha em branco
+    if (i > 0) part = part.replace(/^\n/, '');
+    if (i < parts.length - 1) part = part.replace(/\n$/, '');
+    if (part) addLines(node, part, unlink);
+  });
+}
+
+// Linhas começando com "> " viram citação
+function addLines(node, text, unlink) {
+  const groups = [];
+  for (const line of text.split('\n')) {
+    const quote = line.startsWith('> ') || line === '>';
+    const last = groups.at(-1);
+    if (last && last.quote === quote) last.lines.push(quote ? line.replace(/^> ?/, '') : line);
+    else groups.push({ quote, lines: [quote ? line.replace(/^> ?/, '') : line] });
+  }
+  for (const group of groups) {
+    const target = group.quote ? el('div', '', 'quote') : node;
+    addInline(target, group.lines.join('\n'), unlink);
+    if (group.quote) node.append(target);
+  }
+}
+
+function addInline(node, text, unlink, depth = 0) {
+  let best = null;
+  if (depth < 8) {
+    for (const [kind, re] of INLINE) {
+      const m = re.exec(text);
+      if (m && (!best || m.index < best.m.index)) best = { kind, m };
+    }
+  }
+  if (!best) return addMentions(node, unlink(text));
+  const { kind, m } = best;
+  if (m.index) addMentions(node, unlink(text.slice(0, m.index)));
+  const inner = m[1] ?? m[2];
+  if (kind === 'code') node.append(el('code', unlink(inner), 'inline-code'));
+  else {
+    const part = document.createElement(INLINE_TAG[kind]);
+    if (kind === 'spoiler') {
+      part.className = 'spoiler';
+      part.title = 'Spoiler: clique para ver';
+      part.onclick = (e) => {
+        if (part.classList.contains('revealed')) return;
+        e.preventDefault(); // link escondido não abre no primeiro clique
+        part.classList.add('revealed');
+        part.removeAttribute('title');
+      };
+    }
+    addInline(part, inner, unlink, depth + 1);
+    node.append(part);
+  }
+  const rest = text.slice(m.index + m[0].length);
+  if (rest) addInline(node, rest, unlink, depth);
+}
+
+// Texto sem as marcas de formatação (para resumos, como a citação de resposta). Spoiler continua escondido.
+function plainText(text) {
+  return text
+    .replace(/```(?:[\w+-]{1,20}\n)?([\s\S]*?)```/g, '$1')
+    .replace(/\|\|[\s\S]+?\|\|/g, '(spoiler)')
+    .replace(/\*\*([\s\S]+?)\*\*|~~([\s\S]+?)~~|`([^`\n]+)`/g, (all, a, b, c) => a ?? b ?? c)
+    .replace(/\*([^*\s](?:[\s\S]*?[^*\s])?)\*/g, '$1')
+    .replace(/^> /gm, '');
+}
+
+// Links escondidos (em spoiler ou código) não viram prévia
+const visibleLinksText = (text) => text.replace(/```[\s\S]*?```|\|\|[\s\S]+?\|\||`[^`\n]+`/g, ' ');
+
 // Transforma endereços http(s) em links, sem nunca montar HTML a partir do texto
 function addLinks(node, text) {
   let last = 0;
   for (const match of text.matchAll(/https?:\/\/[^\s<>"]+/g)) {
     node.append(text.slice(last, match.index));
-    const url = match[0].replace(/[.,;:!?)\]]+$/, '');
+    const url = match[0].replace(LINK_TAIL, '');
     try {
       const link = el('a', url);
       link.href = new URL(url).href;
@@ -1050,7 +1152,7 @@ function drawMessage(message, head) {
   }
   node.append(text);
   if (!message.text && !message.editedAt) text.hidden = true; // só imagem, sem texto
-  addEmbeds(node, text, message.text);
+  addEmbeds(node, text, visibleLinksText(message.text));
   if (message.attachments?.length) {
     const gallery = el('div', '', 'attachments');
     for (const image of message.attachments) {
@@ -1078,7 +1180,7 @@ function replyLine(reply) {
   }
   const name = nameOf(reply.userId, reply.name);
   const snip = el('span', '', 'snip');
-  if (reply.text) snip.textContent = decodeMentions(reply.text).replace(/\s+/g, ' ');
+  if (reply.text) snip.textContent = plainText(decodeMentions(reply.text)).replace(/\s+/g, ' ');
   else snip.append(icon('fa-image'), 'Imagem');
   line.append(avatar(name, '', reply.userId), el('b', name), snip);
   line.title = 'Ir para a mensagem';
@@ -1452,7 +1554,7 @@ const IMAGE_FILE = /\.(gif|png|jpe?g|webp)$/i;
 const gifCache = new Map(); // link -> promessa com { image, width, height } ou null
 
 function addEmbeds(node, textNode, text) {
-  const links = [...text.matchAll(/https?:\/\/[^\s<>"]+/g)].map((m) => m[0].replace(/[.,;:!?)\]]+$/, '')).slice(0, 3);
+  const links = [...text.matchAll(URL_RE)].map((m) => m[0].replace(LINK_TAIL, '')).slice(0, 3);
   const onlyLink = links.length === 1 && text.trim() === links[0];
   for (const link of links) {
     let url;
