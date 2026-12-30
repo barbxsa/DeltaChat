@@ -17,6 +17,18 @@ const COOKIE = 'dc_session';
 
 const clients = new Map(); // conexão SSE -> { id, user }
 const shares = new Map();  // canal -> { id, name } de quem transmite a tela
+const voice = new Map();   // conexão -> { channel, muted, deafened } de quem está numa call
+let voiceRev = 0;          // aumenta a cada mudança, para o navegador ignorar listas antigas
+
+// STUN do Google sempre; TURN só se configurado (ajuda quem está em redes mais fechadas)
+const iceServers = [{ urls: 'stun:stun.l.google.com:19302' }];
+if (process.env.TURN_URL) {
+  iceServers.push({
+    urls: process.env.TURN_URL.split(',').map((url) => url.trim()),
+    username: process.env.TURN_USERNAME,
+    credential: process.env.TURN_CREDENTIAL,
+  });
+}
 
 const scrypt = promisify(crypto.scrypt);
 const clean = (value, max) => String(value ?? '').trim().slice(0, max);
@@ -86,6 +98,19 @@ function broadcast(event, data) {
 function findClient(id) {
   return [...clients].find(([, client]) => client.id === id);
 }
+// Quem está em qual call, com o nome e o estado do microfone
+function voiceState() {
+  const members = [...voice].map(([id, state]) => ({ id, userId: findClient(id)?.[1].user.id, name: findClient(id)?.[1].user.name, ...state }))
+    .filter((member) => member.name);
+  return { rev: voiceRev, members };
+}
+function voiceChanged() {
+  voiceRev++;
+  broadcast('voice', voiceState());
+}
+function leaveVoice(id) {
+  if (voice.delete(id)) voiceChanged();
+}
 function endShares(id) {
   for (const [channel, share] of shares) {
     if (share.id !== id) continue;
@@ -123,6 +148,50 @@ function readJson(req) {
   });
 }
 
+// ---- GIFs do Tenor e do Giphy ----
+// O link de compartilhamento abre uma página; o GIF de verdade está na tag og:image dela.
+const GIF_SITES = {
+  'tenor.com': /^media\d*\.tenor\.com$/,
+  'www.tenor.com': /^media\d*\.tenor\.com$/,
+  'giphy.com': /^(media\d*|i)\.giphy\.com$/,
+  'www.giphy.com': /^(media\d*|i)\.giphy\.com$/,
+};
+const embeds = new Map(); // link -> { image, width, height } ou null, para não buscar de novo
+
+function metaContent(html, property) {
+  const tag = html.match(new RegExp(`<meta[^>]+(?:property|name)=["']${property}["'][^>]*>`, 'i'))?.[0];
+  return tag?.match(/content=["']([^"']+)["']/i)?.[1];
+}
+
+async function findGif(link) {
+  if (embeds.has(link)) return embeds.get(link);
+  let result = null;
+  try {
+    const url = new URL(link);
+    const mediaHost = url.protocol === 'https:' && GIF_SITES[url.hostname];
+    if (mediaHost) {
+      const res = await fetch(url, { headers: { 'User-Agent': 'Mozilla/5.0 DeltaChat' }, signal: AbortSignal.timeout(6000) });
+      const finalHost = new URL(res.url).hostname;
+      if (res.ok && GIF_SITES[finalHost]) {
+        const html = (await res.text()).slice(0, 2000000);
+        const image = new URL(metaContent(html, 'og:image') || '');
+        if (image.protocol === 'https:' && mediaHost.test(image.hostname)) {
+          result = {
+            image: image.href,
+            width: Number(metaContent(html, 'og:image:width')) || null,
+            height: Number(metaContent(html, 'og:image:height')) || null,
+          };
+        }
+      }
+    }
+  } catch {
+    return null; // site fora do ar ou demorou: tenta de novo na próxima vez
+  }
+  if (embeds.size > 1000) embeds.delete(embeds.keys().next().value);
+  embeds.set(link, result);
+  return result;
+}
+
 function validName(name) {
   return /^[\p{L}\p{N}_. -]{2,24}$/u.test(name);
 }
@@ -157,6 +226,7 @@ async function handle(req, res) {
       throw error;
     }
     await startSession(req, res, user);
+    broadcast('user', user);
     return reply(res, 201, { user });
   }
 
@@ -187,7 +257,7 @@ async function handle(req, res) {
 
   // Conexão aberta por onde o servidor empurra as novidades (SSE)
   if (route === 'GET /events') {
-    const channels = await db.listChannels();
+    const [channels, users] = await Promise.all([db.listChannels(), db.listUsers()]);
     res.writeHead(200, {
       'Content-Type': 'text/event-stream',
       'Cache-Control': 'no-cache',
@@ -195,14 +265,23 @@ async function handle(req, res) {
     });
     const id = crypto.randomUUID();
     clients.set(res, { id, user });
-    send(res, 'init', { id, user, channels, shares: [...shares].map(([channel, share]) => ({ channel, share })) });
+    send(res, 'init', {
+      id, user, channels, users, iceServers,
+      shares: [...shares].map(([channel, share]) => ({ channel, share })),
+      voice: voiceState(),
+    });
     broadcast('online', online());
     res.on('close', () => {
+      leaveVoice(id);
       clients.delete(res);
       endShares(id);
       broadcast('online', online());
     });
     return;
+  }
+
+  if (route === 'GET /embed') {
+    return reply(res, 200, { embed: await findGif(clean(url.searchParams.get('url'), 2000)) });
   }
 
   if (route === 'GET /messages') {
@@ -225,14 +304,18 @@ async function handle(req, res) {
 
   if (route === 'POST /channels') {
     const body = await readJson(req);
-    const name = clean(body.name, 24).toLowerCase()
-      .replace(/\s+/g, '-').replace(/[^\p{L}\p{N}-]/gu, '');
+    const type = body.type === 'voice' ? 'voice' : 'text';
+    // Canal de texto vira "nome-assim"; canal de voz aceita espaços e maiúsculas
+    const name = type === 'text'
+      ? clean(body.name, 24).toLowerCase().replace(/\s+/g, '-').replace(/[^\p{L}\p{N}-]/gu, '')
+      : clean(body.name, 24).replace(/\s+/g, ' ').replace(/[^\p{L}\p{N} ._-]/gu, '').trim();
     if (!name) return reply(res, 400, { error: 'Nome de canal inválido' });
-    const existing = (await db.listChannels()).find((c) => c.name === name);
-    if (existing) return reply(res, 200, existing);
+    const existing = (await db.listChannels()).find((c) => c.name.toLowerCase() === name.toLowerCase());
+    if (existing?.type === type) return reply(res, 200, existing);
+    if (existing) return reply(res, 409, { error: 'Já existe um canal com esse nome' });
     if (await db.countChannels() >= MAX_CHANNELS) return reply(res, 400, { error: 'Limite de canais atingido' });
     try {
-      const channel = await db.createChannel(name);
+      const channel = await db.createChannel(name, type);
       broadcast('channel', channel);
       return reply(res, 201, channel);
     } catch (error) {
@@ -242,7 +325,7 @@ async function handle(req, res) {
   }
 
   // As ações abaixo vêm de uma aba específica: confere se a aba é mesmo deste usuário
-  const body = route === 'POST /share' || route === 'POST /signal' ? await readJson(req) : null;
+  const body = ['POST /share', 'POST /signal', 'POST /voice'].includes(route) ? await readJson(req) : null;
   const client = body && findClient(body.from)?.[1];
   if (body && client?.user.id !== user.id) return reply(res, 400, { error: 'Conexão não encontrada. Recarregue a página.' });
 
@@ -253,6 +336,9 @@ async function handle(req, res) {
       return reply(res, 200, {});
     }
     if (!(await db.listChannels()).some((c) => c.id === body.channel)) return reply(res, 400, { error: 'Canal inválido' });
+    // Na call, só quem está nela pode transmitir
+    const target = (await db.listChannels()).find((c) => c.id === body.channel);
+    if (target.type === 'voice' && voice.get(client.id)?.channel !== target.id) return reply(res, 400, { error: 'Entre na call para transmitir nela' });
     const current = shares.get(body.channel);
     if (current && current.id !== client.id) return reply(res, 409, { error: 'Já tem alguém transmitindo neste canal' });
     endShares(client.id);
@@ -262,7 +348,24 @@ async function handle(req, res) {
     return reply(res, 201, {});
   }
 
-  // Só repassa o aperto de mão do WebRTC; o vídeo não passa pelo servidor
+  // Entrar, sair ou mudar o microfone numa call. channel: null sai da call.
+  if (route === 'POST /voice') {
+    if (body.channel == null) {
+      leaveVoice(client.id);
+      return reply(res, 200, { voice: voiceState() });
+    }
+    const target = (await db.listChannels()).find((c) => c.id === body.channel && c.type === 'voice');
+    if (!target) return reply(res, 400, { error: 'Canal de voz inválido' });
+    // A mesma pessoa só fica numa call por vez: tira as outras abas dela
+    for (const [id] of voice) {
+      if (id !== client.id && findClient(id)?.[1].user.id === user.id) voice.delete(id);
+    }
+    voice.set(client.id, { channel: target.id, muted: Boolean(body.muted), deafened: Boolean(body.deafened) });
+    voiceChanged();
+    return reply(res, 200, { voice: voiceState() });
+  }
+
+  // Só repassa o aperto de mão do WebRTC; o áudio e o vídeo não passam pelo servidor
   if (route === 'POST /signal') {
     const target = findClient(body.to)?.[0];
     if (!target) return reply(res, 404, { error: 'Usuário desconectado' });

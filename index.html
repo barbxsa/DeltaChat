@@ -67,7 +67,8 @@
   .category .add { color:var(--muted); font-size:14px; padding:0 4px; }
   .channel { position:relative; width:100%; display:flex; align-items:center; gap:6px; margin:1px 0; padding:6px 8px; border-radius:4px; color:var(--faint); text-align:left; font-weight:500; }
   .channel i { width:20px; text-align:center; font-size:16px; color:var(--faint); }
-  .channel span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .channel span { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .channel .badge { flex:none; min-width:16px; height:16px; padding:0 4px; border-radius:8px; background:var(--red); color:#fff; font-size:12px; font-weight:700; line-height:16px; text-align:center; }
   .channel:hover { background:var(--hover); color:var(--text); }
   .channel.active { background:var(--active); color:var(--bright); }
   .channel.unread { color:var(--bright); font-weight:600; }
@@ -146,6 +147,49 @@
   dialog .prefix .field { padding-left:0; }
   dialog footer { display:flex; justify-content:flex-end; gap:8px; padding:16px; background:var(--side); }
 
+  .icon-btn.off { color:var(--red); }
+  .voice-members { margin:0 0 6px 28px; }
+  .voice-member { display:flex; align-items:center; gap:8px; padding:3px 8px; border-radius:4px; color:var(--muted); font-size:14px; font-weight:500; }
+  .voice-member:hover { background:var(--hover); color:var(--text); }
+  .voice-member .avatar { width:24px; height:24px; font-size:10px; transition:box-shadow .1s; }
+  .voice-member span { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .voice-member > i { font-size:12px; }
+  .voice-member.speaking .avatar { box-shadow:0 0 0 2px var(--side), 0 0 0 4px var(--green); }
+
+  #voicePanel { flex:none; display:flex; align-items:center; gap:4px; padding:8px; background:#232428; border-bottom:1px solid var(--line); }
+  #voicePanel .info { flex:1; min-width:0; line-height:1.25; text-align:left; }
+  #voicePanel strong { display:flex; align-items:center; gap:6px; color:var(--green); font-size:14px; }
+  #voicePanel small { display:block; color:var(--muted); font-size:12px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  #voicePanel .info:hover small { text-decoration:underline; }
+  #hangup:hover { color:var(--red); }
+
+  #voiceView { flex:1; min-height:0; overflow-y:auto; padding:16px; display:flex; flex-direction:column; gap:16px; }
+  #tiles { display:grid; grid-template-columns:repeat(auto-fit, minmax(min(260px,100%), 1fr)); gap:8px; }
+  .tile { position:relative; aspect-ratio:16/9; border-radius:8px; display:grid; place-items:center; outline:3px solid transparent; outline-offset:-3px; transition:outline-color .1s; }
+  .tile.speaking { outline-color:var(--green); }
+  .tile .avatar { width:80px; height:80px; font-size:28px; box-shadow:0 0 0 4px rgba(0,0,0,.15); }
+  .tile .tag { position:absolute; left:8px; bottom:8px; max-width:calc(100% - 16px); display:flex; align-items:center; gap:6px; padding:2px 8px; border-radius:4px; background:rgba(0,0,0,.55); color:#fff; font-size:14px; font-weight:500; }
+  .tile .tag span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .voice-intro { margin:auto; padding:24px; text-align:center; }
+  .voice-intro .big { margin:0 auto 12px; width:80px; height:80px; border-radius:50%; display:grid; place-items:center; background:#41434a; color:var(--bright); font-size:34px; }
+  .voice-intro h2 { margin:0 0 6px; color:var(--bright); font-size:24px; overflow-wrap:anywhere; }
+  .voice-intro p { margin:0 0 16px; color:var(--muted); }
+  .btn.green { background:var(--green); }
+  .btn.green:hover { background:#1a8b4a; }
+
+  .mention { padding:0 2px; border-radius:3px; background:rgba(88,101,242,.3); color:#c9cdfb; font-weight:500; }
+  .msg.mentioned { background:rgba(240,178,50,.08); box-shadow:inset 2px 0 0 #f0b232; }
+  .msg.mentioned:hover { background:rgba(240,178,50,.12); }
+  .embed { display:block; max-width:100%; margin-top:6px; border-radius:8px; background:var(--side); }
+  .embed-link { display:inline-block; max-width:100%; }
+
+  #send { position:relative; }
+  #suggest { position:absolute; left:16px; right:16px; bottom:calc(100% + 4px); padding:8px; border-radius:8px; background:var(--side); box-shadow:0 4px 16px rgba(0,0,0,.4); z-index:5; }
+  #suggest h4 { margin:0 8px 6px; font-size:12px; font-weight:600; text-transform:uppercase; color:var(--muted); }
+  #suggest button { width:100%; display:flex; align-items:center; gap:10px; padding:6px 8px; border-radius:4px; color:var(--text); text-align:left; }
+  #suggest button.sel { background:var(--active); color:var(--bright); }
+  #suggest .avatar { width:24px; height:24px; font-size:10px; }
+
   #scrim { display:none; }
 
   /* ---------- Celular ---------- */
@@ -200,10 +244,25 @@
         <button class="add" id="newChannel" title="Criar canal" aria-label="Criar canal"><i class="fa-solid fa-plus"></i></button>
       </div>
       <div id="channelList"></div>
+      <div class="category" id="voiceCategory">
+        <button class="title" id="toggleVoice"><i class="fa-solid fa-chevron-down"></i> Canais de voz</button>
+        <button class="add" id="newVoice" title="Criar canal de voz" aria-label="Criar canal de voz"><i class="fa-solid fa-plus"></i></button>
+      </div>
+      <div id="voiceList"></div>
+    </div>
+    <div id="voicePanel" hidden>
+      <button class="info" id="voiceInfo">
+        <strong><i class="fa-solid fa-signal"></i> Voz conectada</strong>
+        <small id="voiceWhere"></small>
+      </button>
+      <button id="voiceShare" class="icon-btn" title="Transmitir tela na call" aria-label="Transmitir tela na call"><i class="fa-solid fa-display"></i></button>
+      <button id="hangup" class="icon-btn" title="Desconectar" aria-label="Desconectar"><i class="fa-solid fa-phone-slash"></i></button>
     </div>
     <div id="userPanel">
       <div id="myAvatar" class="avatar dot"></div>
       <div class="who"><strong id="myName"></strong><small>Online</small></div>
+      <button id="mute" class="icon-btn" title="Silenciar" aria-label="Silenciar"><i class="fa-solid fa-microphone"></i></button>
+      <button id="deafen" class="icon-btn" title="Ensurdecer" aria-label="Ensurdecer"><i class="fa-solid fa-headphones"></i></button>
       <button id="logout" class="icon-btn" title="Sair" aria-label="Sair"><i class="fa-solid fa-right-from-bracket"></i></button>
     </div>
   </aside>
@@ -212,7 +271,7 @@
   <main>
     <header>
       <button id="menu" class="icon-btn" aria-label="Canais"><i class="fa-solid fa-bars"></i></button>
-      <div class="name"><i class="fa-solid fa-hashtag"></i><span id="title"></span></div>
+      <div class="name"><i id="titleIcon" class="fa-solid fa-hashtag"></i><span id="title"></span></div>
       <button id="share" class="icon-btn" title="Transmitir tela" aria-label="Transmitir tela"><i class="fa-solid fa-display"></i></button>
       <button id="toggleMembers" class="icon-btn on" title="Lista de membros" aria-label="Lista de membros"><i class="fa-solid fa-user-group"></i></button>
     </header>
@@ -227,7 +286,9 @@
           <video id="video" autoplay playsinline controls hidden></video>
         </section>
         <div id="messages" aria-live="polite"></div>
+        <section id="voiceView" hidden></section>
         <form id="send">
+          <div id="suggest" hidden></div>
           <div class="box">
             <textarea id="composer" rows="1" maxlength="2000" aria-label="Mensagem"></textarea>
             <button class="icon-btn" title="Enviar" aria-label="Enviar"><i class="fa-solid fa-paper-plane"></i></button>
@@ -240,14 +301,15 @@
 </section>
 
 <div id="status" role="status"></div>
+<div id="audios" hidden></div>
 
 <dialog id="channelDialog">
   <form method="dialog" id="channelForm">
     <div class="body">
       <h2>Criar canal</h2>
-      <p>Em Canais de texto</p>
+      <p id="channelWhere">Em Canais de texto</p>
       <label class="label" for="channelName">Nome do canal</label>
-      <div class="prefix"><i class="fa-solid fa-hashtag"></i><input class="field" id="channelName" maxlength="24" placeholder="novo-canal" autocomplete="off" required></div>
+      <div class="prefix"><i id="channelIcon" class="fa-solid fa-hashtag"></i><input class="field" id="channelName" maxlength="24" placeholder="novo-canal" autocomplete="off" required></div>
     </div>
     <footer>
       <button type="button" class="btn ghost" id="cancelChannel">Cancelar</button>
@@ -259,7 +321,9 @@
 <script>
 const $ = (selector) => document.querySelector(selector);
 let myId = '', me = null, current = 0, channels = [], events = null, onlineNames = [];
+let users = new Map();           // id -> nome de todo mundo com conta (para as menções)
 const unread = new Set();
+const mentionCount = new Map();  // canal -> quantas vezes me mencionaram sem eu ver
 const history = new Map();  // canal -> { list, complete }, carregado quando o canal é aberto
 const arriving = new Map(); // canal -> mensagens que chegaram enquanto o histórico carregava
 let loadingOlder = false;
@@ -336,6 +400,7 @@ $('#login form').onsubmit = async (e) => {
 };
 
 $('#logout').onclick = async () => {
+  leaveVoice();
   await stopSharing();
   leaveScreen();
   events?.close();
@@ -349,6 +414,7 @@ function start(user) {
   $('#myAvatar').replaceWith(Object.assign(avatar(user.name, 'dot'), { id: 'myAvatar' }));
   $('#login').hidden = true;
   $('#app').hidden = false;
+  drawVoice();
   connect();
 }
 
@@ -373,6 +439,16 @@ function connect() {
   on('init', (data) => {
     myId = data.id;
     channels = data.channels;
+    users = new Map(data.users.map((u) => [u.id, u.name]));
+    iceServers = data.iceServers;
+    voiceMembers = data.voice.members;
+    voiceRev = data.voice.rev;
+    // caiu e voltou: a conexão mudou, então entra de novo na call em que estava
+    const rejoin = myVoice || joining;
+    closePeers();
+    myVoice = 0;
+    joining = 0;
+    if (rejoin) joinVoice(rejoin);
     shares = new Map(data.shares.map(({ channel, share }) => [channel, share]));
     arriving.clear();
     history.clear(); // pode ter perdido mensagens enquanto estava desconectado
@@ -386,6 +462,14 @@ function connect() {
     if (!channel(data.id)) channels.push(data);
     drawChannels();
   });
+  on('user', (user) => users.set(user.id, user.name));
+  on('voice', ({ rev, members }) => {
+    if (rev < voiceRev) return; // chegou atrasada: já temos uma lista mais nova
+    voiceRev = rev;
+    voiceMembers = members;
+    syncVoice();
+    drawVoice();
+  });
   on('share', ({ channel: id, share }) => {
     share ? shares.set(id, share) : shares.delete(id);
     if (id === current) { stopWatching(); drawScreen(); }
@@ -396,6 +480,11 @@ function connect() {
     const cached = history.get(message.channel);
     if (cached?.list.some((m) => m.id === message.id)) return; // já estava na tela
     cached?.list.push(message);
+    if (mentionsMe(message) && message.userId !== me.id && (message.channel !== current || document.hidden)) {
+      mentionCount.set(message.channel, (mentionCount.get(message.channel) || 0) + 1);
+      beep(SOUNDS.mention);
+      drawTitle();
+    }
     if (message.channel !== current) { unread.add(message.channel); return drawChannels(); }
     if (!cached) return arriving.set(current, [...(arriving.get(current) || []), message]);
     const box = $('#messages');
@@ -429,8 +518,18 @@ function divider(at) {
   return el('div', new Date(at).toLocaleDateString('pt-BR', { day: 'numeric', month: 'long', year: 'numeric' }), 'divider');
 }
 
-// Transforma endereços http(s) em links, sem nunca montar HTML a partir do texto
+const mentionsMe = (message) => message.text.includes(`<@${me.id}>`);
+
+// Menções ficam guardadas como <@id> e aparecem como @Nome
 function addText(node, text) {
+  text.split(/<@(\d+)>/).forEach((part, i) => {
+    if (i % 2) node.append(el('span', '@' + (users.get(Number(part)) || 'desconhecido'), 'mention'));
+    else addLinks(node, part);
+  });
+}
+
+// Transforma endereços http(s) em links, sem nunca montar HTML a partir do texto
+function addLinks(node, text) {
   let last = 0;
   for (const match of text.matchAll(/https?:\/\/[^\s<>"]+/g)) {
     node.append(text.slice(last, match.index));
@@ -460,10 +559,68 @@ function drawMessage(message, head) {
   } else {
     node.append(el('time', hm(message.at), 'side'));
   }
+  if (mentionsMe(message)) node.classList.add('mentioned');
   const text = el('div', '', 'text');
   addText(text, message.text);
   node.append(text);
+  addEmbeds(node, text, message.text);
   return node;
+}
+
+// ---- GIFs e imagens no chat ----
+const GIF_PAGES = /^(www\.)?(tenor|giphy)\.com$/;
+const IMAGE_FILE = /\.(gif|png|jpe?g|webp)$/i;
+const gifCache = new Map(); // link -> promessa com { image, width, height } ou null
+
+function addEmbeds(node, textNode, text) {
+  const links = [...text.matchAll(/https?:\/\/[^\s<>"]+/g)].map((m) => m[0].replace(/[.,;:!?)\]]+$/, '')).slice(0, 3);
+  const onlyLink = links.length === 1 && text.trim() === links[0];
+  for (const link of links) {
+    let url;
+    try { url = new URL(link); } catch { continue; }
+    if (GIF_PAGES.test(url.hostname)) {
+      if (!gifCache.has(link)) {
+        gifCache.set(link, fetch('/embed?url=' + encodeURIComponent(link)).then((r) => r.json()).then((d) => d.embed).catch(() => null));
+      }
+      gifCache.get(link).then((embed) => {
+        if (!embed) return gifCache.delete(link); // tenta de novo numa próxima vez
+        node.append(embedImage(embed.image, link, embed.width, embed.height));
+        if (onlyLink) textNode.hidden = true;
+      });
+    } else if (url.protocol === 'https:' && IMAGE_FILE.test(url.pathname)) {
+      node.append(embedImage(url.href, url.href));
+      if (onlyLink) textNode.hidden = true;
+    }
+  }
+}
+
+function embedImage(src, href, width, height) {
+  const box = $('#messages');
+  const stick = box.scrollHeight - box.scrollTop - box.clientHeight < 120;
+  const link = el('a', '', 'embed-link');
+  link.href = href;
+  link.target = '_blank';
+  link.rel = 'noopener noreferrer';
+  const img = document.createElement('img');
+  img.className = 'embed';
+  img.alt = 'GIF';
+  img.referrerPolicy = 'no-referrer';
+  img.src = src;
+  const fit = (w, h) => {
+    const scale = Math.min(1, 400 / w, 300 / h);
+    img.style.width = Math.round(w * scale) + 'px';
+    img.style.aspectRatio = w + ' / ' + h;
+  };
+  if (width && height) fit(width, height);
+  else img.style.maxHeight = '300px';
+  img.onload = () => {
+    if (!width) fit(img.naturalWidth, img.naturalHeight);
+    if (stick) box.scrollTop = box.scrollHeight; // a imagem chegou: continua no fim da conversa
+  };
+  img.onerror = () => link.remove();
+  link.append(img);
+  if (stick) requestAnimationFrame(() => { box.scrollTop = box.scrollHeight; });
+  return link;
 }
 
 function welcome(name) {
@@ -489,22 +646,72 @@ function drawHistory() {
 
 // ---- Canais e membros ----
 let textClosed = saved('dc-text-closed', '') === '1';
+let voiceClosed = saved('dc-voice-closed', '') === '1';
 $('#toggleText').onclick = () => {
   textClosed = !textClosed;
   save('dc-text-closed', textClosed ? '1' : '');
   drawChannels();
 };
+$('#toggleVoice').onclick = () => {
+  voiceClosed = !voiceClosed;
+  save('dc-voice-closed', voiceClosed ? '1' : '');
+  drawChannels();
+};
+
+function channelButton(c) {
+  const voice = c.type === 'voice';
+  const button = el('button', '', 'channel' + (c.id === current ? ' active' : unread.has(c.id) ? ' unread' : ''));
+  button.append(icon(voice ? 'fa-volume-high' : 'fa-hashtag'), el('span', c.name));
+  if (mentionCount.get(c.id)) button.append(el('span', String(mentionCount.get(c.id)), 'badge'));
+  button.onclick = () => {
+    openRoom(c.id);
+    if (voice) joinVoice(c.id);
+    closeDrawer();
+  };
+  return button;
+}
+
+function micIcon(member) {
+  if (member.deafened) return icon('fa-volume-xmark');
+  if (member.muted) return icon('fa-microphone-slash');
+  return null;
+}
+
+function voiceMemberRow(member) {
+  const row = el('div', '', 'voice-member');
+  row.dataset.conn = member.id;
+  row.append(avatar(member.name), el('span', member.name));
+  const mic = micIcon(member);
+  if (mic) row.append(mic);
+  return row;
+}
 
 function drawChannels() {
   $('#textCategory').classList.toggle('closed', textClosed);
-  const list = channels.filter((c) => c.type === 'text' && (!textClosed || c.id === current || unread.has(c.id)));
-  $('#channelList').replaceChildren(...list.map((c) => {
-    const button = el('button', '', 'channel' + (c.id === current ? ' active' : unread.has(c.id) ? ' unread' : ''));
-    button.append(icon('fa-hashtag'), el('span', c.name));
-    button.onclick = () => { openRoom(c.id); closeDrawer(); };
-    return button;
+  $('#voiceCategory').classList.toggle('closed', voiceClosed);
+  const texts = channels.filter((c) => c.type === 'text'
+    && (!textClosed || c.id === current || unread.has(c.id) || mentionCount.has(c.id)));
+  $('#channelList').replaceChildren(...texts.map(channelButton));
+  const voices = channels.filter((c) => c.type === 'voice' && (!voiceClosed || c.id === current || c.id === myVoice));
+  $('#voiceList').replaceChildren(...voices.flatMap((c) => {
+    const members = voiceMembers.filter((m) => m.channel === c.id);
+    if (!members.length) return [channelButton(c)];
+    const box = el('div', '', 'voice-members');
+    box.append(...members.map(voiceMemberRow));
+    return [channelButton(c), box];
   }));
 }
+
+function drawTitle() {
+  const total = [...mentionCount.values()].reduce((a, b) => a + b, 0);
+  document.title = total ? `(${total}) DeltaChat` : 'DeltaChat';
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden || !mentionCount.has(current)) return;
+  mentionCount.delete(current);
+  drawChannels();
+  drawTitle();
+});
 
 function drawMembers() {
   const items = onlineNames.map((name) => {
@@ -535,11 +742,19 @@ $('#scrim').onclick = closeDrawer;
 async function openRoom(id) {
   if (id !== current) leaveScreen();
   current = id;
+  const voice = channel(id)?.type === 'voice';
+  $('#messages').hidden = voice;
+  $('#send').hidden = voice;
+  $('#voiceView').hidden = !voice;
+  $('#titleIcon').className = 'fa-solid ' + (voice ? 'fa-volume-high' : 'fa-hashtag');
   drawScreen();
   unread.delete(id);
+  mentionCount.delete(id);
   drawChannels();
+  drawTitle();
   const name = channel(id)?.name || '';
   $('#title').textContent = name;
+  if (voice) return drawVoiceView();
   $('#composer').placeholder = 'Conversar em #' + name;
   drawHistory();
   if (!narrow.matches) $('#composer').focus();
@@ -574,7 +789,8 @@ $('#messages').onscroll = async () => {
 };
 
 // ---- Transmissão de tela (WebRTC, direto entre os navegadores) ----
-const RTC = { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] };
+let iceServers = [{ urls: 'stun:stun.l.google.com:19302' }]; // o servidor manda a lista (com TURN, se tiver)
+const RTC = () => ({ iceServers });
 let shares = new Map();     // canal -> quem transmite
 let stream = null;          // minha tela, quando estou transmitindo
 let shareRoom = 0;
@@ -642,7 +858,7 @@ $('#watch').onclick = () => {
   }
   const share = shares.get(current);
   if (!share) return;
-  const pc = new RTCPeerConnection(RTC);
+  const pc = new RTCPeerConnection(RTC());
   watching = { id: share.id, pc };
   pc.ontrack = (e) => { $('#video').srcObject = e.streams[0]; };
   pc.onconnectionstatechange = () => {
@@ -669,9 +885,17 @@ function stopWatching() {
 
 async function handleSignal({ from, type, sdp }) {
   try {
-    if (type === 'watch' && stream) {
+    if (type === 'voffer' && mic && (myVoice || joining)) {
+      const pc = newPeer(from);
+      await pc.setRemoteDescription(sdp);
+      await pc.setLocalDescription();
+      await gathered(pc);
+      if (peers.get(from)?.pc === pc) signal(from, 'vanswer', pc.localDescription);
+    } else if (type === 'vanswer') {
+      await peers.get(from)?.pc.setRemoteDescription(sdp);
+    } else if (type === 'watch' && stream) {
       viewers.get(from)?.close();
-      const pc = new RTCPeerConnection(RTC);
+      const pc = new RTCPeerConnection(RTC());
       viewers.set(from, pc);
       pc.onconnectionstatechange = () => {
         if (pc.connectionState !== 'failed') return;
@@ -713,6 +937,260 @@ function drawScreen() {
   if (share) $('#screenText').textContent = mine ? 'Você está transmitindo a tela' : share.name + ' está transmitindo a tela';
 }
 
+// ---- Calls de voz (WebRTC em malha: cada pessoa conecta direto com cada outra) ----
+let voiceMembers = [];       // [{ id, userId, name, channel, muted, deafened }] de todas as calls
+let voiceRev = -1;           // versão da lista acima
+let myVoice = 0;             // canal de voz em que estou
+let joining = 0;             // canal em que estou entrando (esperando o servidor)
+let mic = null;              // meu microfone
+let muted = saved('dc-muted', '') === '1';
+let deafened = saved('dc-deafened', '') === '1';
+const peers = new Map();     // conexão -> { pc, audio }
+let audioCtx = null;
+const meters = new Map();    // conexão (ou 'self') -> medidor de volume
+
+const SOUNDS = { join: [523, 784], leave: [784, 523], mention: [880, 1175], toggle: [660] };
+function beep(notes) {
+  if (deafened) return;
+  try {
+    audioCtx ??= new AudioContext();
+    const t = audioCtx.currentTime;
+    notes.forEach((freq, i) => {
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      const at = t + i * 0.09;
+      osc.frequency.value = freq;
+      gain.gain.setValueAtTime(0.0001, at);
+      gain.gain.exponentialRampToValueAtTime(0.06, at + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.0001, at + 0.18);
+      osc.connect(gain).connect(audioCtx.destination);
+      osc.start(at);
+      osc.stop(at + 0.2);
+    });
+  } catch {}
+}
+
+async function joinVoice(id) {
+  if (myVoice === id || joining === id) return;
+  if (myVoice) leaveVoice();
+  if (!navigator.mediaDevices?.getUserMedia) return setStatus('Para entrar na call, abra o site por HTTPS');
+  joining = id;
+  drawVoice();
+  try {
+    mic ??= await navigator.mediaDevices.getUserMedia({
+      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+    });
+  } catch {
+    joining = 0;
+    drawVoice();
+    return setStatus('Não deu para usar o microfone. Libere a permissão no navegador.');
+  }
+  if (joining !== id) return; // desistiu enquanto o navegador pedia permissão
+  applyMic();
+  watchLevel('self', mic);
+  const data = await post('/voice', { from: myId, channel: id, muted, deafened });
+  if (joining !== id) return;
+  joining = 0;
+  if (!data) { stopMic(); return drawVoice(); }
+  myVoice = id;
+  if (data.voice.rev >= voiceRev) {
+    voiceRev = data.voice.rev;
+    voiceMembers = data.voice.members;
+  }
+  syncVoice();
+  // Quem chega liga para quem já estava; assim duas pessoas nunca ligam uma para a outra ao mesmo tempo
+  for (const member of voiceMembers) {
+    if (member.channel === id && member.id !== myId) callPeer(member.id);
+  }
+  beep(SOUNDS.join);
+  drawVoice();
+}
+
+function leaveVoice() {
+  if (!myVoice && !joining) return;
+  const wasIn = myVoice;
+  joining = 0;
+  myVoice = 0;
+  closePeers();
+  stopMic();
+  if (stream && channel(shareRoom)?.type === 'voice') stopSharing();
+  if (wasIn) {
+    post('/voice', { from: myId, channel: null });
+    voiceMembers = voiceMembers.filter((m) => m.id !== myId);
+    beep(SOUNDS.leave);
+  }
+  drawVoice();
+}
+
+function stopMic() {
+  mic?.getTracks().forEach((track) => track.stop());
+  mic = null;
+  meters.delete('self');
+}
+
+function newPeer(id) {
+  closePeer(id);
+  const pc = new RTCPeerConnection(RTC());
+  mic.getTracks().forEach((track) => pc.addTrack(track, mic));
+  const audio = document.createElement('audio');
+  audio.autoplay = true;
+  audio.muted = deafened;
+  $('#audios').append(audio);
+  peers.set(id, { pc, audio });
+  pc.ontrack = (e) => {
+    audio.srcObject = e.streams[0];
+    audio.play().catch(() => {});
+    watchLevel(id, e.streams[0]);
+  };
+  pc.onconnectionstatechange = () => {
+    if (pc.connectionState !== 'failed' || peers.get(id)?.pc !== pc) return;
+    closePeer(id);
+    const who = voiceMembers.find((m) => m.id === id)?.name || 'alguém';
+    setStatus('Não deu para conectar o áudio com ' + who);
+  };
+  return pc;
+}
+
+async function callPeer(id) {
+  try {
+    const pc = newPeer(id);
+    await pc.setLocalDescription();
+    await gathered(pc);
+    if (peers.get(id)?.pc === pc) signal(id, 'voffer', pc.localDescription);
+  } catch (error) {
+    console.error('Voz:', error);
+  }
+}
+
+function closePeer(id) {
+  const peer = peers.get(id);
+  if (!peer) return;
+  peer.pc.close();
+  peer.audio.srcObject = null;
+  peer.audio.remove();
+  peers.delete(id);
+  meters.delete(id);
+}
+function closePeers() {
+  for (const id of [...peers.keys()]) closePeer(id);
+}
+
+// Chegou a lista nova de quem está em cada call
+let lastCrowd = new Set();
+function syncVoice() {
+  if (!myVoice) return (lastCrowd = new Set());
+  const mine = voiceMembers.find((m) => m.id === myId);
+  if (!mine) {
+    leaveVoice();
+    return setStatus('Você saiu da call (entrou por outra aba?)');
+  }
+  const crowd = new Set(voiceMembers.filter((m) => m.channel === myVoice).map((m) => m.id));
+  for (const id of peers.keys()) if (!crowd.has(id)) closePeer(id);
+  if (crowd.size > lastCrowd.size && lastCrowd.size) beep(SOUNDS.join);
+  if (crowd.size < lastCrowd.size) beep(SOUNDS.leave);
+  lastCrowd = crowd;
+}
+
+// Microfone e fone
+function applyMic() {
+  mic?.getAudioTracks().forEach((track) => { track.enabled = !muted && !deafened; });
+  for (const { audio } of peers.values()) audio.muted = deafened;
+}
+function setMicState() {
+  save('dc-muted', muted ? '1' : '');
+  save('dc-deafened', deafened ? '1' : '');
+  applyMic();
+  beep(SOUNDS.toggle);
+  if (myVoice) post('/voice', { from: myId, channel: myVoice, muted, deafened });
+  drawVoice();
+}
+$('#mute').onclick = () => {
+  if (deafened) { deafened = false; muted = false; } // como no Discord: tirar o mudo também tira o ensurdecer
+  else muted = !muted;
+  setMicState();
+};
+$('#deafen').onclick = () => {
+  deafened = !deafened;
+  setMicState();
+};
+$('#hangup').onclick = leaveVoice;
+$('#voiceInfo').onclick = () => { if (myVoice) { openRoom(myVoice); closeDrawer(); } };
+$('#voiceShare').onclick = () => {
+  if (!myVoice) return;
+  if (current !== myVoice) openRoom(myVoice);
+  $('#share').click();
+};
+
+// Quem está falando: mede o volume de cada áudio 10 vezes por segundo
+function watchLevel(key, media) {
+  try {
+    audioCtx ??= new AudioContext();
+    audioCtx.resume();
+    const analyser = audioCtx.createAnalyser();
+    analyser.fftSize = 512;
+    audioCtx.createMediaStreamSource(media).connect(analyser);
+    meters.set(key, { analyser, data: new Uint8Array(analyser.fftSize), hold: 0 });
+  } catch {}
+}
+setInterval(() => {
+  for (const [key, meter] of meters) {
+    meter.analyser.getByteTimeDomainData(meter.data);
+    let sum = 0;
+    for (const value of meter.data) sum += (value - 128) ** 2;
+    const self = key === 'self';
+    const loud = Math.sqrt(sum / meter.data.length) > 3 && !(self && (muted || deafened));
+    meter.hold = loud ? 3 : Math.max(0, meter.hold - 1); // segura um pouco para não piscar
+    const conn = self ? myId : key;
+    for (const node of document.querySelectorAll(`[data-conn="${conn}"]`)) node.classList.toggle('speaking', meter.hold > 0);
+  }
+}, 100);
+
+function drawVoice() {
+  drawChannels();
+  const mutedIcon = muted || deafened;
+  $('#mute').classList.toggle('off', mutedIcon);
+  $('#mute').querySelector('i').className = 'fa-solid ' + (mutedIcon ? 'fa-microphone-slash' : 'fa-microphone');
+  $('#mute').title = mutedIcon ? 'Ativar microfone' : 'Silenciar';
+  $('#deafen').classList.toggle('off', deafened);
+  $('#deafen').querySelector('i').className = 'fa-solid ' + (deafened ? 'fa-volume-xmark' : 'fa-headphones');
+  $('#deafen').title = deafened ? 'Ativar áudio' : 'Ensurdecer';
+  const where = channel(myVoice || joining);
+  $('#voicePanel').hidden = !where;
+  if (where) {
+    $('#voicePanel strong').lastChild.textContent = joining ? ' Conectando...' : ' Voz conectada';
+    $('#voiceWhere').textContent = where.name + ' / DeltaChat';
+  }
+  if (channel(current)?.type === 'voice') drawVoiceView();
+}
+
+function drawVoiceView() {
+  const id = current;
+  const members = voiceMembers.filter((m) => m.channel === id);
+  const tiles = el('div', '', '');
+  tiles.id = 'tiles';
+  tiles.append(...members.map((member) => {
+    const tile = el('div', '', 'tile');
+    tile.dataset.conn = member.id;
+    tile.style.background = `color-mix(in srgb, ${colorFor(member.name)} 45%, #1e1f22)`;
+    const tag = el('div', '', 'tag');
+    const mic = micIcon(member);
+    if (mic) tag.append(mic);
+    tag.append(el('span', member.name));
+    tile.append(avatar(member.name), tag);
+    return tile;
+  }));
+  if (myVoice === id) return $('#voiceView').replaceChildren(tiles);
+  const intro = el('div', '', 'voice-intro');
+  const big = el('div', '', 'big');
+  big.append(icon('fa-volume-high'));
+  const count = members.length;
+  const button = el('button', joining === id ? 'Conectando...' : 'Entrar na call', 'btn green');
+  button.onclick = () => joinVoice(id);
+  intro.append(big, el('h2', channel(id)?.name || ''),
+    el('p', count ? `${count} ${count === 1 ? 'pessoa' : 'pessoas'} na call` : 'Ninguém na call ainda.'), button);
+  $('#voiceView').replaceChildren(intro, ...(count ? [tiles] : []));
+}
+
 // ---- Envio ----
 const post = (url, data) => request(url, {
   method: 'POST',
@@ -740,8 +1218,74 @@ function fitComposer() {
   composer.style.height = 'auto';
   composer.style.height = composer.scrollHeight + 'px';
 }
-composer.oninput = fitComposer;
+composer.oninput = () => { fitComposer(); suggest(); };
+composer.onclick = suggest;
+composer.onblur = () => setTimeout(() => { $('#suggest').hidden = true; }, 150);
+
+// ---- Menções com @ ----
+let matches = [], selected = 0;
+const escapeRegex = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+function mentionQuery() {
+  const before = composer.value.slice(0, composer.selectionStart);
+  const found = before.match(/(?:^|\s)@([^\s@]{0,24})$/u);
+  return found && { term: found[1].toLowerCase(), start: before.length - found[1].length - 1 };
+}
+
+function suggest() {
+  const query = mentionQuery();
+  const online = new Set(onlineNames);
+  matches = query ? [...users]
+    .filter(([id, name]) => id !== me.id && name.toLowerCase().split(/\s+/).concat(name.toLowerCase()).some((word) => word.startsWith(query.term)))
+    .sort((a, b) => online.has(b[1]) - online.has(a[1]) || a[1].localeCompare(b[1], 'pt-BR'))
+    .slice(0, 8) : [];
+  const box = $('#suggest');
+  box.hidden = !matches.length;
+  if (!matches.length) return;
+  selected = Math.min(selected, matches.length - 1);
+  box.replaceChildren(el('h4', 'Membros'), ...matches.map(([, name], i) => {
+    const item = el('button', '', i === selected ? 'sel' : '');
+    item.type = 'button';
+    item.append(avatar(name), el('span', name));
+    item.onmousedown = (e) => { e.preventDefault(); pickMention(i); };
+    return item;
+  }));
+}
+
+function pickMention(i) {
+  const query = mentionQuery();
+  if (!query || !matches[i]) return;
+  composer.setRangeText('@' + matches[i][1] + ' ', query.start, composer.selectionStart, 'end');
+  $('#suggest').hidden = true;
+  selected = 0;
+  fitComposer();
+  composer.focus();
+}
+
+// "@Nome" vira <@id> ao enviar; nomes mais longos primeiro para "Ana Paula" não virar "Ana"
+function encodeMentions(text) {
+  for (const [id, name] of [...users].sort((a, b) => b[1].length - a[1].length)) {
+    text = text.replace(new RegExp('@' + escapeRegex(name) + '(?=$|[\\s.,!?;:)])', 'giu'), `<@${id}>`);
+  }
+  return text;
+}
+
 composer.onkeydown = (e) => {
+  if (!$('#suggest').hidden && matches.length) {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      selected = (selected + (e.key === 'ArrowDown' ? 1 : -1) + matches.length) % matches.length;
+      return suggest();
+    }
+    if (e.key === 'Enter' || e.key === 'Tab') {
+      e.preventDefault();
+      return pickMention(selected);
+    }
+    if (e.key === 'Escape') {
+      $('#suggest').hidden = true;
+      return;
+    }
+  }
   if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
     e.preventDefault();
     $('#send').requestSubmit();
@@ -754,28 +1298,36 @@ $('#send').onsubmit = async (e) => {
   if (!text) return;
   composer.value = '';
   fitComposer();
-  const sent = await post('/messages', { channel: current, text });
+  const sent = await post('/messages', { channel: current, text: encodeMentions(text) });
   if (!sent && !composer.value) { composer.value = text; fitComposer(); } // devolve o texto se falhar
 };
 
 // ---- Criar canal ----
-$('#newChannel').onclick = () => {
+let newType = 'text';
+function openChannelDialog(type) {
+  newType = type;
+  $('#channelWhere').textContent = type === 'voice' ? 'Em Canais de voz' : 'Em Canais de texto';
+  $('#channelIcon').className = 'fa-solid ' + (type === 'voice' ? 'fa-volume-high' : 'fa-hashtag');
+  $('#channelName').placeholder = type === 'voice' ? 'Nova call' : 'novo-canal';
   $('#channelName').value = '';
   $('#channelDialog').showModal();
-};
+}
+$('#newChannel').onclick = () => openChannelDialog('text');
+$('#newVoice').onclick = () => openChannelDialog('voice');
 $('#cancelChannel').onclick = () => $('#channelDialog').close();
 $('#channelName').oninput = (e) => {
-  e.target.value = e.target.value.toLowerCase().replace(/\s/g, '-');
+  if (newType === 'text') e.target.value = e.target.value.toLowerCase().replace(/\s/g, '-');
 };
 $('#channelForm').onsubmit = async (e) => {
   e.preventDefault();
   const name = $('#channelName').value.trim();
   if (!name) return;
-  const created = await post('/channels', { name });
+  const created = await post('/channels', { name, type: newType });
   if (!created) return;
   $('#channelDialog').close();
   if (!channel(created.id)) channels.push(created);
   openRoom(created.id);
+  if (created.type === 'voice') joinVoice(created.id);
   closeDrawer();
 };
 </script>

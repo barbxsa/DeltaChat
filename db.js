@@ -94,6 +94,9 @@ async function connect() {
       [[['geral', 'text', 0, now], ['links', 'text', 1, now]]],
     );
   }
+  // Bancos criados antes dos canais de voz ganham um
+  const [[{ voices }]] = await pool.query("SELECT COUNT(*) AS voices FROM channels WHERE type = 'voice'");
+  if (voices === 0) await createChannel('Bate-papo', 'voice');
 }
 
 const query = async (sql, params) => (await pool.query(sql, params))[0];
@@ -134,14 +137,16 @@ const deleteExpiredSessions = () => query('DELETE FROM sessions WHERE expires_at
 // ---- Canais e mensagens ----
 const listChannels = () => query('SELECT id, name, type, category, position FROM channels ORDER BY position, id');
 
-async function createChannel(name) {
+async function createChannel(name, type) {
   const [{ next }] = await query('SELECT COALESCE(MAX(position), -1) + 1 AS next FROM channels');
   const result = await query(
     'INSERT INTO channels (name, type, position, created_at) VALUES (?, ?, ?, ?)',
-    [name, 'text', next, new Date()],
+    [name, type, next, new Date()],
   );
-  return { id: result.insertId, name, type: 'text', category: null, position: next };
+  return { id: result.insertId, name, type, category: null, position: next };
 }
+
+const listUsers = () => query('SELECT id, name FROM users ORDER BY name');
 
 const countChannels = async () => (await query('SELECT COUNT(*) AS total FROM channels'))[0].total;
 
@@ -177,5 +182,5 @@ async function createMessage(channelId, user, text) {
 
 module.exports = {
   connect, createUser, findUserByName, createSession, findSessionUser, deleteSession,
-  deleteExpiredSessions, listChannels, createChannel, countChannels, listMessages, createMessage,
+  deleteExpiredSessions, listChannels, createChannel, listUsers, countChannels, listMessages, createMessage,
 };

@@ -1,6 +1,6 @@
 # DeltaChat
 
-Chat em tempo real com canais, contas com senha e transmissão de tela. Os dados ficam no MySQL.
+Chat em tempo real no estilo do Discord: canais de texto, calls de voz, transmissão de tela, menções com @ e GIFs. Os dados ficam no MySQL.
 
 ## Rodar
 
@@ -22,6 +22,7 @@ As tabelas são criadas sozinhas na primeira vez que o servidor sobe, junto com 
 |---|---|
 | `DATABASE_URL` | Conexão com o MySQL numa URL só (`mysql://usuario:senha@host:porta/banco`). A Hostinger cria esta sozinha ao ligar o banco ao app |
 | `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD`, `DB_NAME` | Conexão campo a campo. Se preenchidas, têm prioridade sobre `DATABASE_URL` |
+| `TURN_URL`, `TURN_USERNAME`, `TURN_CREDENTIAL` | Opcional. Servidor TURN para calls e tela funcionarem em redes mais fechadas. `TURN_URL` aceita vários endereços separados por vírgula |
 | `INVITE_CODE` | Opcional. Se tiver valor, só cria conta quem informar esse código |
 | `PORT` | Opcional. Porta do servidor (padrão 3000) |
 
@@ -32,7 +33,7 @@ Para rodar no seu computador usando o MySQL da Hostinger, libere o seu IP em "My
 ## O que fica onde
 
 - **MySQL:** usuários (senha com hash scrypt), sessões, canais e mensagens.
-- **Memória:** quem está online e quem está transmitindo. Isso some ao reiniciar, de propósito.
+- **Memória:** quem está online, quem está em cada call e quem está transmitindo. Isso some ao reiniciar, de propósito.
 
 Tabelas: `users`, `sessions`, `channels`, `messages`.
 
@@ -42,9 +43,12 @@ Tabelas: `users`, `sessions`, `channels`, `messages`.
 - `db.js`: conexão com o MySQL, criação das tabelas e consultas.
 - `index.html`: a interface inteira, no visual do Discord. Os ícones vêm do Font Awesome, carregado de um CDN.
 - O login cria uma sessão de 30 dias, guardada num cookie `HttpOnly`.
-- A tela vai direto entre os navegadores por WebRTC. O servidor só faz a apresentação entre eles.
+- Calls de voz e tela vão direto entre os navegadores por WebRTC. O servidor só faz a apresentação entre eles. Na call, cada pessoa conecta com cada outra, o que funciona bem até umas 6 a 8 pessoas.
+- Menções ficam gravadas na mensagem como `<@id>` e aparecem como `@Nome`.
+- Links do Tenor e do Giphy viram GIF: o servidor abre a página e pega o endereço do GIF (tag `og:image`). Links diretos de imagem `https` aparecem direto.
 
 ## Limitações
 
-- Fora do `localhost`, transmitir a tela exige HTTPS.
+- Fora do `localhost`, calls e transmissão de tela exigem HTTPS.
+- Sem TURN, a call ou a tela podem não conectar entre algumas redes (4G, redes de empresa).
 - Precisa de um único processo Node sempre ligado. Não funciona bem em funções serverless.
