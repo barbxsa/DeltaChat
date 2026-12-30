@@ -1,6 +1,6 @@
 # DeltaChat
 
-Chat em tempo real no estilo do Discord: canais de texto, calls de voz, transmissão de tela, menções com @ e GIFs. Os dados ficam no MySQL.
+Chat em tempo real no estilo do Discord: canais de texto, calls de voz, transmissão de tela, menções com @, GIFs e perfis com foto e capa. Os dados ficam no MySQL.
 
 ## Rodar
 
@@ -30,12 +30,22 @@ Na Hostinger, cadastre essas variáveis no painel do app Node.js em vez de subir
 
 Para rodar no seu computador usando o MySQL da Hostinger, libere o seu IP em "MySQL remoto" no hPanel e use como `DB_HOST` o host que o painel mostra.
 
+## Admin
+
+Admin pode excluir canais (as mensagens vão junto). Para tornar alguém admin, rode no phpMyAdmin:
+
+```sql
+UPDATE users SET is_admin = 1 WHERE name = 'Seu Nome';
+```
+
+A pessoa precisa recarregar a página para ver as lixeiras nos canais.
+
 ## O que fica onde
 
-- **MySQL:** usuários (senha com hash scrypt), sessões, canais e mensagens.
+- **MySQL:** usuários (senha com hash scrypt, perfil e flag de admin), sessões, canais, mensagens e as imagens de perfil e de capa (tabela `media`).
 - **Memória:** quem está online, quem está em cada call e quem está transmitindo. Isso some ao reiniciar, de propósito.
 
-Tabelas: `users`, `sessions`, `channels`, `messages`.
+Tabelas: `users`, `sessions`, `channels`, `messages`, `media`. Colunas novas são criadas sozinhas quando o servidor sobe.
 
 ## Como funciona
 

@@ -32,6 +32,16 @@ const TABLES = [
     UNIQUE KEY channels_name (name)
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
 
+  `CREATE TABLE IF NOT EXISTS media (
+    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    user_id INT UNSIGNED NOT NULL,
+    mime VARCHAR(20) NOT NULL,
+    data MEDIUMBLOB NOT NULL,
+    created_at DATETIME(3) NOT NULL,
+    KEY media_user (user_id),
+    CONSTRAINT media_user_fk FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
   `CREATE TABLE IF NOT EXISTS messages (
     id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
     channel_id INT UNSIGNED NOT NULL,
@@ -78,6 +88,15 @@ function settings() {
   };
 }
 
+async function addColumn(table, column, definition) {
+  const [[{ found }]] = await pool.query(
+    `SELECT COUNT(*) AS found FROM information_schema.COLUMNS
+     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?`,
+    [table, column],
+  );
+  if (!found) await pool.query(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+}
+
 async function connect() {
   pool = mysql.createPool({
     ...settings(),
@@ -86,6 +105,12 @@ async function connect() {
     charset: 'utf8mb4',
   });
   for (const sql of TABLES) await pool.query(sql);
+  // Colunas que vieram depois: criadas só se ainda não existirem
+  await addColumn('users', 'is_admin', 'TINYINT(1) NOT NULL DEFAULT 0');
+  await addColumn('users', 'avatar_id', 'BIGINT UNSIGNED NULL');
+  await addColumn('users', 'banner_id', 'BIGINT UNSIGNED NULL');
+  await addColumn('users', 'color', 'CHAR(7) NULL');
+  await addColumn('users', 'bio', 'VARCHAR(190) NULL');
   const [[{ total }]] = await pool.query('SELECT COUNT(*) AS total FROM channels');
   if (total === 0) {
     const now = new Date();
@@ -102,13 +127,56 @@ async function connect() {
 const query = async (sql, params) => (await pool.query(sql, params))[0];
 
 // ---- Usuários e sessões ----
+// O que todo mundo pode ver de um usuário
+const USER_FIELDS = 'u.id, u.name, u.is_admin, u.avatar_id, u.banner_id, u.color, u.bio, u.created_at';
+const toUser = (row) => row && ({
+  id: row.id,
+  name: row.name,
+  admin: Boolean(row.is_admin),
+  avatar: row.avatar_id ? Number(row.avatar_id) : null,
+  banner: row.banner_id ? Number(row.banner_id) : null,
+  color: row.color,
+  bio: row.bio || '',
+  since: row.created_at.getTime(),
+});
+
 async function createUser(name, passwordHash) {
   const result = await query(
     'INSERT INTO users (name, password_hash, created_at) VALUES (?, ?, ?)',
     [name, passwordHash, new Date()],
   );
-  return { id: result.insertId, name };
+  return getUser(result.insertId);
 }
+
+const getUser = async (id) => toUser((await query(`SELECT ${USER_FIELDS} FROM users u WHERE u.id = ?`, [id]))[0]);
+
+async function updateProfile(id, { name, bio, color }) {
+  const fields = [], values = [];
+  if (name !== undefined) { fields.push('name = ?'); values.push(name); }
+  if (bio !== undefined) { fields.push('bio = ?'); values.push(bio || null); }
+  if (color !== undefined) { fields.push('color = ?'); values.push(color || null); }
+  if (fields.length) await query(`UPDATE users SET ${fields.join(', ')} WHERE id = ?`, [...values, id]);
+  return getUser(id);
+}
+
+// Foto de perfil e capa: a imagem nova entra na tabela media e a antiga sai
+async function setUserImage(userId, kind, mime, data) {
+  const column = kind === 'banner' ? 'banner_id' : 'avatar_id';
+  const [old] = await query(`SELECT ${column} AS media FROM users WHERE id = ?`, [userId]);
+  let mediaId = null;
+  if (data) {
+    const result = await query(
+      'INSERT INTO media (user_id, mime, data, created_at) VALUES (?, ?, ?, ?)',
+      [userId, mime, data, new Date()],
+    );
+    mediaId = result.insertId;
+  }
+  await query(`UPDATE users SET ${column} = ? WHERE id = ?`, [mediaId, userId]);
+  if (old?.media) await query('DELETE FROM media WHERE id = ?', [old.media]);
+  return getUser(userId);
+}
+
+const getMedia = async (id) => (await query('SELECT mime, data FROM media WHERE id = ?', [id]))[0];
 
 async function findUserByName(name) {
   return (await query('SELECT id, name, password_hash FROM users WHERE name = ?', [name]))[0];
@@ -124,11 +192,11 @@ async function createSession(tokenHash, userId, days) {
 }
 
 async function findSessionUser(tokenHash) {
-  return (await query(
-    `SELECT u.id, u.name FROM sessions s JOIN users u ON u.id = s.user_id
+  return toUser((await query(
+    `SELECT ${USER_FIELDS} FROM sessions s JOIN users u ON u.id = s.user_id
      WHERE s.token_hash = ? AND s.expires_at > ?`,
     [tokenHash, new Date()],
-  ))[0];
+  ))[0]);
 }
 
 const deleteSession = (tokenHash) => query('DELETE FROM sessions WHERE token_hash = ?', [tokenHash]);
@@ -146,7 +214,8 @@ async function createChannel(name, type) {
   return { id: result.insertId, name, type, category: null, position: next };
 }
 
-const listUsers = () => query('SELECT id, name FROM users ORDER BY name');
+const listUsers = async () => (await query(`SELECT ${USER_FIELDS} FROM users u ORDER BY u.name`)).map(toUser);
+const deleteChannel = (id) => query('DELETE FROM channels WHERE id = ?', [id]);
 
 const countChannels = async () => (await query('SELECT COUNT(*) AS total FROM channels'))[0].total;
 
@@ -181,6 +250,7 @@ async function createMessage(channelId, user, text) {
 }
 
 module.exports = {
-  connect, createUser, findUserByName, createSession, findSessionUser, deleteSession,
+  connect, createUser, getUser, updateProfile, setUserImage, getMedia, deleteChannel,
+  findUserByName, createSession, findSessionUser, deleteSession,
   deleteExpiredSessions, listChannels, createChannel, listUsers, countChannels, listMessages, createMessage,
 };

@@ -33,8 +33,8 @@ if (process.env.TURN_URL) {
 const scrypt = promisify(crypto.scrypt);
 const clean = (value, max) => String(value ?? '').trim().slice(0, max);
 const sha256 = (text) => crypto.createHash('sha256').update(text).digest('hex');
-const online = () => [...new Set([...clients.values()].map((c) => c.user.name))]
-  .sort((a, b) => a.localeCompare(b, 'pt-BR'));
+// Quem está online, pelo id do usuário (o nome e a foto o navegador já tem)
+const online = () => [...new Set([...clients.values()].map((c) => c.user.id))];
 
 // ---- Senhas e sessões ----
 async function hashPassword(password) {
@@ -123,6 +123,43 @@ function endShares(id) {
 function reply(res, status, data) {
   res.writeHead(status, { 'Content-Type': 'application/json' });
   res.end(JSON.stringify(data));
+}
+
+// Corpo cru (imagens), com limite de tamanho
+function readBody(req, limit) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let size = 0;
+    req.on('data', (chunk) => {
+      size += chunk.length;
+      if (size > limit) {
+        reject(new Error('Imagem grande demais'));
+        req.destroy();
+      } else chunks.push(chunk);
+    });
+    req.on('end', () => resolve(Buffer.concat(chunks)));
+    req.on('error', reject);
+  });
+}
+
+// Confere pelos primeiros bytes se é mesmo uma imagem, sem confiar no que o navegador diz
+function imageType(data) {
+  if (data.length < 12) return null;
+  const head = data.toString('latin1', 0, 12);
+  if (head.startsWith('GIF87a') || head.startsWith('GIF89a')) return 'image/gif';
+  if (data[0] === 0x89 && head.slice(1, 4) === 'PNG') return 'image/png';
+  if (data[0] === 0xff && data[1] === 0xd8 && data[2] === 0xff) return 'image/jpeg';
+  if (head.startsWith('RIFF') && head.slice(8, 12) === 'WEBP') return 'image/webp';
+  return null;
+}
+
+const MAX_IMAGE = 8 * 1024 * 1024; // 8 MB por imagem (dá para GIF de perfil)
+
+// Atualiza o usuário em todas as abas abertas e avisa todo mundo
+function userChanged(user) {
+  for (const client of clients.values()) if (client.user.id === user.id) client.user = user;
+  broadcast('user', user);
+  if (voice.size) voiceChanged(); // a lista da call leva o nome
 }
 
 function readJson(req) {
@@ -239,7 +276,7 @@ async function handle(req, res) {
       addFailure(ip);
       return reply(res, 401, { error: 'Nome ou senha incorretos' });
     }
-    const user = { id: found.id, name: found.name };
+    const user = await db.getUser(found.id);
     await startSession(req, res, user);
     return reply(res, 200, { user });
   }
@@ -278,6 +315,81 @@ async function handle(req, res) {
       broadcast('online', online());
     });
     return;
+  }
+
+  // Fotos de perfil e capas. O id muda a cada imagem nova, então pode guardar em cache para sempre.
+  const media = url.pathname.match(/^\/media\/(\d+)$/);
+  if (req.method === 'GET' && media) {
+    const file = await db.getMedia(Number(media[1]));
+    if (!file) return reply(res, 404, { error: 'Imagem não encontrada' });
+    res.writeHead(200, {
+      'Content-Type': file.mime,
+      'Content-Length': file.data.length,
+      'Cache-Control': 'private, max-age=31536000, immutable',
+      'X-Content-Type-Options': 'nosniff',
+    });
+    return res.end(file.data);
+  }
+
+  // Nome, "sobre mim", cor do perfil e remover foto ou capa
+  if (route === 'POST /profile') {
+    const body = await readJson(req);
+    const changes = {};
+    if (body.name !== undefined) {
+      const name = clean(body.name, 24).replace(/\s+/g, ' ');
+      if (!validName(name)) return reply(res, 400, { error: 'Nome deve ter de 2 a 24 letras, números, espaço, ponto, - ou _' });
+      changes.name = name;
+    }
+    if (body.bio !== undefined) changes.bio = clean(body.bio, 190);
+    if (body.color !== undefined) {
+      if (body.color && !/^#[0-9a-f]{6}$/i.test(body.color)) return reply(res, 400, { error: 'Cor inválida' });
+      changes.color = body.color || null;
+    }
+    let updated;
+    try {
+      updated = await db.updateProfile(user.id, changes);
+    } catch (error) {
+      if (error.code === 'ER_DUP_ENTRY') return reply(res, 409, { error: 'Esse nome já está em uso' });
+      throw error;
+    }
+    if (body.avatar === null) updated = await db.setUserImage(user.id, 'avatar', null, null);
+    if (body.banner === null) updated = await db.setUserImage(user.id, 'banner', null, null);
+    userChanged(updated);
+    return reply(res, 200, { user: updated });
+  }
+
+  // Envio de foto de perfil ou capa: o corpo é a própria imagem (GIF, PNG, JPG ou WEBP)
+  const upload = url.pathname.match(/^\/profile\/(avatar|banner)$/);
+  if (req.method === 'POST' && upload) {
+    if (!String(req.headers['content-type']).startsWith('image/')) return reply(res, 400, { error: 'Envie uma imagem' });
+    const data = await readBody(req, MAX_IMAGE);
+    const mime = imageType(data);
+    if (!mime) return reply(res, 400, { error: 'Use uma imagem GIF, PNG, JPG ou WEBP' });
+    const updated = await db.setUserImage(user.id, upload[1], mime, data);
+    userChanged(updated);
+    return reply(res, 200, { user: updated });
+  }
+
+  // Só admin: excluir canal (as mensagens dele vão junto)
+  if (route === 'POST /channels/delete') {
+    if (!user.admin) return reply(res, 403, { error: 'Só admin pode excluir canais' });
+    const body = await readJson(req);
+    const channels = await db.listChannels();
+    const target = channels.find((c) => c.id === body.id);
+    if (!target) return reply(res, 404, { error: 'Canal não encontrado' });
+    if (target.type === 'text' && channels.filter((c) => c.type === 'text').length === 1) {
+      return reply(res, 400, { error: 'Precisa sobrar pelo menos um canal de texto' });
+    }
+    await db.deleteChannel(target.id);
+    let voiceTouched = false;
+    for (const [id, state] of voice) if (state.channel === target.id) { voice.delete(id); voiceTouched = true; }
+    if (shares.has(target.id)) {
+      shares.delete(target.id);
+      broadcast('share', { channel: target.id, share: null });
+    }
+    broadcast('channel-deleted', { id: target.id });
+    if (voiceTouched) voiceChanged();
+    return reply(res, 200, {});
   }
 
   if (route === 'GET /embed') {
@@ -380,7 +492,7 @@ const server = http.createServer(async (req, res) => {
   try {
     await handle(req, res);
   } catch (error) {
-    const known = ['Envie JSON', 'JSON inválido', 'Mensagem grande demais'].includes(error.message);
+    const known = ['Envie JSON', 'JSON inválido', 'Mensagem grande demais', 'Imagem grande demais'].includes(error.message);
     if (!known) console.error(error);
     if (res.headersSent) return res.end();
     reply(res, known ? 400 : 500, { error: known ? error.message : 'Erro no servidor' });
