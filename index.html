@@ -1,0 +1,355 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DeltaChat</title>
+<style>
+  :root { --bg:#16201f; --side:#101817; --line:#2a3836; --text:#e6eeec; --muted:#93a5a1; --accent:#4fc3a1; }
+  * { box-sizing:border-box; }
+  [hidden] { display:none !important; }
+  body { margin:0; height:100dvh; background:var(--bg); color:var(--text); font:16px/1.45 system-ui,sans-serif; }
+  button,input { font:inherit; color:inherit; }
+  button { cursor:pointer; border:0; border-radius:8px; background:none; }
+  input { width:100%; min-width:0; padding:10px 12px; background:var(--side); border:1px solid var(--line); border-radius:8px; }
+  :focus-visible { outline:2px solid var(--accent); outline-offset:1px; }
+  .primary { padding:10px 16px; background:var(--accent); color:#0c1513; font-weight:600; }
+
+  #login { height:100%; display:grid; place-content:center; padding:20px; }
+  #login form { width:min(320px,88vw); display:grid; gap:12px; }
+  h1 { margin:0; font-size:24px; }
+
+  #app { height:100%; display:grid; grid-template:minmax(0,1fr) / 220px minmax(0,1fr); }
+  aside { background:var(--side); border-right:1px solid var(--line); padding:16px 12px; overflow:auto; }
+  h2 { margin:0 0 8px; font-size:13px; font-weight:600; color:var(--muted); }
+  #rooms { display:grid; gap:2px; margin-bottom:10px; }
+  #rooms button { text-align:left; padding:7px 10px; color:var(--muted); overflow-wrap:anywhere; }
+  #rooms button:hover, #rooms .active { background:var(--line); color:var(--text); }
+  #rooms .unread { color:var(--text); font-weight:700; }
+  #people { list-style:none; margin:0; padding:0 10px; overflow-wrap:anywhere; }
+  #newRoom { margin-bottom:24px; }
+
+  main { display:flex; flex-direction:column; min-width:0; min-height:0; }
+  header { align-items:center; padding:10px 20px; border-bottom:1px solid var(--line); display:flex; justify-content:space-between; gap:12px; }
+  #share { padding:7px 14px; border:1px solid var(--line); white-space:nowrap; }
+  #share:hover { background:var(--line); }
+  #status { flex:1; text-align:right; color:var(--muted); font-size:14px; }
+  #screen { border-bottom:1px solid var(--line); padding:10px 20px; }
+  #screenBar { display:flex; align-items:center; justify-content:space-between; gap:12px; }
+  #screen video { display:block; width:100%; max-height:max(140px, calc(100dvh - 350px)); margin-top:10px; background:#000; border-radius:8px; }
+  #messages { flex:1; min-height:120px; overflow:auto; padding:20px; }
+  .msg { margin-bottom:14px; }
+  .msg strong { color:var(--accent); }
+  .msg time { color:var(--muted); font-size:12px; margin-left:8px; }
+  .msg div { white-space:pre-wrap; overflow-wrap:anywhere; }
+  .empty { color:var(--muted); }
+  #send { display:flex; gap:8px; padding:12px 20px 20px; }
+
+  @media (max-width:640px) {
+    #app { grid-template:auto minmax(0,1fr) / minmax(0,1fr); }
+    aside { border-right:0; border-bottom:1px solid var(--line); padding:10px; }
+    aside h2, #people { display:none; }
+    #rooms { display:flex; overflow:auto; }
+    #rooms button { white-space:nowrap; }
+    #newRoom { margin:0; }
+  }
+</style>
+</head>
+<body>
+<section id="login">
+  <form>
+    <h1>DeltaChat</h1>
+    <input id="name" placeholder="Seu nome" aria-label="Seu nome" maxlength="24" required autofocus>
+    <button class="primary">Entrar</button>
+  </form>
+</section>
+
+<section id="app" hidden>
+  <aside>
+    <h2>Salas</h2>
+    <nav id="rooms"></nav>
+    <form id="newRoom"><input placeholder="Criar sala" aria-label="Criar sala" maxlength="24"></form>
+    <h2>Online</h2>
+    <ul id="people"></ul>
+  </aside>
+  <main>
+    <header><strong id="title"></strong><span id="status" role="status"></span><button id="share">Transmitir tela</button></header>
+    <section id="screen" hidden>
+      <div id="screenBar"><span id="screenText"></span><button id="watch" class="primary">Assistir</button></div>
+      <video id="video" autoplay playsinline controls hidden></video>
+    </section>
+    <div id="messages" aria-live="polite"></div>
+    <form id="send">
+      <input aria-label="Mensagem" maxlength="2000" autocomplete="off">
+      <button class="primary">Enviar</button>
+    </form>
+  </main>
+</section>
+
+<script>
+const $ = (selector) => document.querySelector(selector);
+let myId = '', me = '', current = 'geral', rooms = {};
+const unread = new Set();
+
+try { $('#name').value = localStorage.getItem('chat-name') || ''; } catch {}
+
+$('#login form').onsubmit = (e) => {
+  e.preventDefault();
+  me = $('#name').value.trim();
+  if (!me) return;
+  try { localStorage.setItem('chat-name', me); } catch {}
+  $('#login').hidden = true;
+  $('#app').hidden = false;
+  connect();
+};
+
+function connect() {
+  const events = new EventSource('/events?name=' + encodeURIComponent(me));
+  const on = (type, fn) => events.addEventListener(type, (e) => fn(JSON.parse(e.data)));
+  events.onopen = () => { $('#status').textContent = ''; };
+  events.onerror = () => { $('#status').textContent = 'Reconectando...'; };
+
+  on('init', (data) => {
+    myId = data.id;
+    rooms = data.rooms;
+    shares = new Map(Object.entries(data.shares));
+    stopWatching();
+    closeViewers();
+    if (stream) announceShare(); // caiu e voltou: retoma a transmissão
+    if (!Object.hasOwn(rooms, current)) current = 'geral';
+    openRoom(current);
+  });
+  on('room', (room) => { rooms[room] ??= []; drawRooms(); });
+  on('share', ({ room, share }) => {
+    share ? shares.set(room, share) : shares.delete(room);
+    if (room === current) { stopWatching(); drawScreen(); }
+  });
+  on('signal', handleSignal);
+  on('online', (names) => {
+    $('#people').replaceChildren(...names.map((name) => el('li', name)));
+  });
+  on('message', (message) => {
+    rooms[message.room].push(message);
+    if (message.room !== current) { unread.add(message.room); return drawRooms(); }
+    const box = $('#messages');
+    const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 80;
+    box.querySelector('.empty')?.remove();
+    box.append(drawMessage(message));
+    if (atBottom || message.name === me) box.scrollTop = box.scrollHeight;
+  });
+}
+
+// textContent em tudo: ninguém consegue injetar HTML pelo chat
+function el(tag, text, className = '') {
+  const node = document.createElement(tag);
+  node.textContent = text;
+  node.className = className;
+  return node;
+}
+
+function drawMessage({ name, text, at }) {
+  const node = el('div', '', 'msg');
+  const time = new Date(at).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+  node.append(el('strong', name), el('time', time), el('div', text));
+  return node;
+}
+
+function drawRooms() {
+  $('#rooms').replaceChildren(...Object.keys(rooms).map((room) => {
+    const button = el('button', '# ' + room,
+      room === current ? 'active' : unread.has(room) ? 'unread' : '');
+    button.onclick = () => openRoom(room);
+    return button;
+  }));
+}
+
+function openRoom(room) {
+  if (room !== current) leaveScreen();
+  current = room;
+  drawScreen();
+  unread.delete(room);
+  drawRooms();
+  $('#title').textContent = '# ' + room;
+  $('#send input').placeholder = 'Mensagem em #' + room;
+  const list = rooms[room].map(drawMessage);
+  $('#messages').replaceChildren(...(list.length ? list : [el('p', 'Nenhuma mensagem ainda. Mande a primeira.', 'empty')]));
+  $('#messages').scrollTop = $('#messages').scrollHeight;
+  $('#send input').focus();
+}
+
+// ---- Transmissão de tela (WebRTC, direto entre os navegadores) ----
+const RTC = { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] };
+let shares = new Map();     // sala -> quem transmite
+let stream = null;          // minha tela, quando estou transmitindo
+let shareRoom = '';
+const viewers = new Map();  // id de quem me assiste -> conexão
+let watching = null;        // { id, pc } de quem estou assistindo
+
+const signal = (to, type, sdp) => post('/signal', { from: myId, to, type, sdp });
+
+// Espera descobrir os endereços de rede (até 2s) para mandar tudo de uma vez
+function gathered(pc) {
+  if (pc.iceGatheringState === 'complete') return;
+  return new Promise((resolve) => {
+    setTimeout(resolve, 2000);
+    pc.addEventListener('icegatheringstatechange', () => {
+      if (pc.iceGatheringState === 'complete') resolve();
+    });
+  });
+}
+
+$('#share').onclick = async () => {
+  if (stream) return stopSharing();
+  if (!navigator.mediaDevices?.getDisplayMedia) {
+    $('#status').textContent = 'Para transmitir, abra no computador por HTTPS ou localhost';
+    return;
+  }
+  const room = current;
+  try {
+    stream = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: 30 }, audio: true });
+  } catch (error) {
+    if (error.name !== 'NotAllowedError') $('#status').textContent = 'Não deu para capturar a tela';
+    return;
+  }
+  shareRoom = room;
+  stream.getVideoTracks()[0].onended = stopSharing; // botão "parar" do navegador
+  drawScreen();
+  announceShare();
+};
+
+async function announceShare() {
+  if (!await post('/share', { id: myId, room: shareRoom, on: true })) {
+    const reason = $('#status').textContent;
+    await stopSharing();
+    $('#status').textContent = reason;
+  }
+}
+
+async function stopSharing() {
+  if (!stream) return;
+  stream.getTracks().forEach((track) => track.stop());
+  stream = null;
+  closeViewers();
+  drawScreen();
+  await post('/share', { id: myId, on: false });
+}
+
+function closeViewers() {
+  for (const pc of viewers.values()) pc.close();
+  viewers.clear();
+}
+
+$('#watch').onclick = () => {
+  if (watching) {
+    leaveScreen();
+    return drawScreen();
+  }
+  const share = shares.get(current);
+  if (!share) return;
+  const pc = new RTCPeerConnection(RTC);
+  watching = { id: share.id, pc };
+  pc.ontrack = (e) => { $('#video').srcObject = e.streams[0]; };
+  pc.onconnectionstatechange = () => {
+    if (pc.connectionState !== 'failed' || watching?.pc !== pc) return;
+    stopWatching();
+    drawScreen();
+    $('#status').textContent = 'Não deu para conectar à transmissão';
+  };
+  signal(share.id, 'watch');
+  drawScreen();
+};
+
+function leaveScreen() {
+  if (watching) signal(watching.id, 'leave');
+  stopWatching();
+}
+
+function stopWatching() {
+  if (!watching) return;
+  watching.pc.close();
+  watching = null;
+  $('#video').srcObject = null;
+}
+
+async function handleSignal({ from, type, sdp }) {
+  try {
+    if (type === 'watch' && stream) {
+      viewers.get(from)?.close();
+      const pc = new RTCPeerConnection(RTC);
+      viewers.set(from, pc);
+      pc.onconnectionstatechange = () => {
+        if (pc.connectionState !== 'failed') return;
+        pc.close();
+        if (viewers.get(from) === pc) viewers.delete(from);
+      };
+      stream.getTracks().forEach((track) => pc.addTrack(track, stream));
+      await pc.setLocalDescription();
+      await gathered(pc);
+      if (viewers.get(from) === pc) signal(from, 'offer', pc.localDescription);
+    } else if (type === 'offer' && watching?.id === from) {
+      const { pc } = watching;
+      await pc.setRemoteDescription(sdp);
+      await pc.setLocalDescription();
+      await gathered(pc);
+      if (watching?.pc === pc) signal(from, 'answer', pc.localDescription);
+    } else if (type === 'answer') {
+      await viewers.get(from)?.setRemoteDescription(sdp);
+    } else if (type === 'leave') {
+      viewers.get(from)?.close();
+      viewers.delete(from);
+    }
+  } catch (error) {
+    console.error('Transmissão:', error); // ex.: a pessoa saiu no meio da conexão
+  }
+}
+
+function drawScreen() {
+  const share = shares.get(current);
+  const mine = share?.id === myId;
+  $('#share').textContent = stream ? 'Parar transmissão' : 'Transmitir tela';
+  $('#screen').hidden = !share;
+  $('#video').hidden = !watching;
+  $('#watch').hidden = mine;
+  $('#watch').textContent = watching ? 'Fechar' : 'Assistir';
+  if (share) $('#screenText').textContent = mine ? 'Você está transmitindo a tela' : share.name + ' está transmitindo a tela';
+}
+
+async function post(url, data) {
+  try {
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(data),
+    });
+    const body = await res.json();
+    if (!res.ok) throw new Error(body.error);
+    $('#status').textContent = '';
+    return body;
+  } catch (error) {
+    $('#status').textContent = 'Não enviado: ' + error.message;
+  }
+}
+
+$('#send').onsubmit = async (e) => {
+  e.preventDefault();
+  const input = $('#send input');
+  const text = input.value.trim();
+  if (!text) return;
+  input.value = '';
+  const sent = await post('/messages', { room: current, name: me, text });
+  if (!sent && !input.value) input.value = text; // devolve o texto se falhar
+};
+
+$('#newRoom').onsubmit = async (e) => {
+  e.preventDefault();
+  const input = $('#newRoom input');
+  if (!input.value.trim()) return;
+  const created = await post('/rooms', { room: input.value });
+  if (!created) return;
+  input.value = '';
+  rooms[created.room] ??= [];
+  openRoom(created.room);
+};
+</script>
+</body>
+</html>

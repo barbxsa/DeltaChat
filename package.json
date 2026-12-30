@@ -1,0 +1,9 @@
+{
+  "name": "deltachat",
+  "version": "1.0.0",
+  "description": "Chat em tempo real com salas e transmissão de tela",
+  "private": true,
+  "main": "server.js",
+  "scripts": { "start": "node server.js" },
+  "engines": { "node": ">=18" }
+}
