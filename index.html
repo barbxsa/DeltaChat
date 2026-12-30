@@ -13,6 +13,8 @@
   button { cursor:pointer; border:0; border-radius:8px; background:none; }
   input { width:100%; min-width:0; padding:10px 12px; background:var(--side); border:1px solid var(--line); border-radius:8px; }
   :focus-visible { outline:2px solid var(--accent); outline-offset:1px; }
+  .link { padding:0; color:var(--accent); text-decoration:underline; }
+  .error { margin:0; color:#ff8a80; font-size:14px; }
   .primary { padding:10px 16px; background:var(--accent); color:#0c1513; font-weight:600; }
 
   #login { height:100%; display:grid; place-content:center; padding:20px; }
@@ -26,7 +28,10 @@
   #rooms button { text-align:left; padding:7px 10px; color:var(--muted); overflow-wrap:anywhere; }
   #rooms button:hover, #rooms .active { background:var(--line); color:var(--text); }
   #rooms .unread { color:var(--text); font-weight:700; }
-  #people { list-style:none; margin:0; padding:0 10px; overflow-wrap:anywhere; }
+  #people { list-style:none; margin:0 0 24px; padding:0 10px; overflow-wrap:anywhere; }
+  #me { display:flex; align-items:center; justify-content:space-between; gap:8px; padding-top:12px; border-top:1px solid var(--line); overflow-wrap:anywhere; }
+  #logout { padding:6px 10px; color:var(--muted); border:1px solid var(--line); }
+  #logout:hover { color:var(--text); background:var(--line); }
   #newRoom { margin-bottom:24px; }
 
   main { display:flex; flex-direction:column; min-width:0; min-height:0; }
@@ -48,7 +53,7 @@
   @media (max-width:640px) {
     #app { grid-template:auto minmax(0,1fr) / minmax(0,1fr); }
     aside { border-right:0; border-bottom:1px solid var(--line); padding:10px; }
-    aside h2, #people { display:none; }
+    aside h2, #people, #me { display:none; }
     #rooms { display:flex; overflow:auto; }
     #rooms button { white-space:nowrap; }
     #newRoom { margin:0; }
@@ -59,18 +64,23 @@
 <section id="login">
   <form>
     <h1>DeltaChat</h1>
-    <input id="name" placeholder="Seu nome" aria-label="Seu nome" maxlength="24" required autofocus>
-    <button class="primary">Entrar</button>
+    <input id="name" placeholder="Nome" aria-label="Nome" maxlength="24" autocomplete="username" required autofocus>
+    <input id="password" type="password" placeholder="Senha" aria-label="Senha" maxlength="200" autocomplete="current-password" required>
+    <input id="invite" placeholder="Código de convite" aria-label="Código de convite" maxlength="100" hidden>
+    <p id="loginError" class="error" role="alert"></p>
+    <button id="loginButton" class="primary">Entrar</button>
+    <p><span id="switchText">Ainda não tem conta?</span> <button type="button" id="switchMode" class="link">Criar conta</button></p>
   </form>
 </section>
 
 <section id="app" hidden>
   <aside>
-    <h2>Salas</h2>
+    <h2>Canais</h2>
     <nav id="rooms"></nav>
-    <form id="newRoom"><input placeholder="Criar sala" aria-label="Criar sala" maxlength="24"></form>
+    <form id="newRoom"><input placeholder="Criar canal" aria-label="Criar canal" maxlength="24"></form>
     <h2>Online</h2>
     <ul id="people"></ul>
+    <div id="me"><strong id="myName"></strong><button id="logout">Sair</button></div>
   </aside>
   <main>
     <header><strong id="title"></strong><span id="status" role="status"></span><button id="share">Transmitir tela</button></header>
@@ -88,56 +98,117 @@
 
 <script>
 const $ = (selector) => document.querySelector(selector);
-let myId = '', me = '', current = 'geral', rooms = {};
+let myId = '', me = null, current = 0, channels = [], events = null;
 const unread = new Set();
+const history = new Map(); // canal -> { list, complete }, carregado quando o canal é aberto
+const arriving = new Map(); // canal -> mensagens que chegaram enquanto o histórico carregava
+let loadingOlder = false;
 
-try { $('#name').value = localStorage.getItem('chat-name') || ''; } catch {}
+// ---- Entrar e criar conta ----
+let registering = false, inviteRequired = false;
 
-$('#login form').onsubmit = (e) => {
+function setMode(register) {
+  registering = register;
+  $('#invite').hidden = !register || !inviteRequired;
+  $('#invite').required = !$('#invite').hidden;
+  $('#password').autocomplete = register ? 'new-password' : 'current-password';
+  $('#loginButton').textContent = register ? 'Criar conta' : 'Entrar';
+  $('#switchText').textContent = register ? 'Já tem conta?' : 'Ainda não tem conta?';
+  $('#switchMode').textContent = register ? 'Entrar' : 'Criar conta';
+  $('#loginError').textContent = '';
+}
+$('#switchMode').onclick = () => setMode(!registering);
+
+$('#login form').onsubmit = async (e) => {
   e.preventDefault();
-  me = $('#name').value.trim();
-  if (!me) return;
-  try { localStorage.setItem('chat-name', me); } catch {}
+  $('#loginError').textContent = '';
+  try {
+    const res = await fetch(registering ? '/register' : '/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: $('#name').value, password: $('#password').value, invite: $('#invite').value }),
+    });
+    const body = await res.json();
+    if (!res.ok) throw new Error(body.error);
+    $('#password').value = '';
+    start(body.user);
+  } catch (error) {
+    $('#loginError').textContent = error.message || 'Não deu para conectar';
+  }
+};
+
+$('#logout').onclick = async () => {
+  await stopSharing();
+  leaveScreen();
+  events?.close();
+  await fetch('/logout', { method: 'POST' });
+  location.reload();
+};
+
+function start(user) {
+  me = user;
+  $('#myName').textContent = user.name;
   $('#login').hidden = true;
   $('#app').hidden = false;
   connect();
-};
+}
 
+fetch('/me').then(async (res) => {
+  const body = await res.json();
+  if (res.ok) return start(body.user);
+  inviteRequired = body.inviteRequired;
+  setMode(false);
+}).catch(() => { $('#loginError').textContent = 'Servidor fora do ar'; });
+
+// ---- Tempo real ----
 function connect() {
-  const events = new EventSource('/events?name=' + encodeURIComponent(me));
+  events = new EventSource('/events');
   const on = (type, fn) => events.addEventListener(type, (e) => fn(JSON.parse(e.data)));
   events.onopen = () => { $('#status').textContent = ''; };
-  events.onerror = () => { $('#status').textContent = 'Reconectando...'; };
+  events.onerror = async () => {
+    $('#status').textContent = 'Reconectando...';
+    const res = await fetch('/me').catch(() => null);
+    if (res?.status === 401) location.reload(); // sessão expirou
+  };
 
   on('init', (data) => {
     myId = data.id;
-    rooms = data.rooms;
-    shares = new Map(Object.entries(data.shares));
+    channels = data.channels;
+    shares = new Map(data.shares.map(({ channel, share }) => [channel, share]));
+    arriving.clear();
+    history.clear(); // pode ter perdido mensagens enquanto estava desconectado
     stopWatching();
     closeViewers();
     if (stream) announceShare(); // caiu e voltou: retoma a transmissão
-    if (!Object.hasOwn(rooms, current)) current = 'geral';
+    if (!channel(current)) current = channels[0]?.id || 0;
     openRoom(current);
   });
-  on('room', (room) => { rooms[room] ??= []; drawRooms(); });
-  on('share', ({ room, share }) => {
-    share ? shares.set(room, share) : shares.delete(room);
-    if (room === current) { stopWatching(); drawScreen(); }
+  on('channel', (data) => {
+    if (!channel(data.id)) channels.push(data);
+    drawRooms();
+  });
+  on('share', ({ channel: id, share }) => {
+    share ? shares.set(id, share) : shares.delete(id);
+    if (id === current) { stopWatching(); drawScreen(); }
   });
   on('signal', handleSignal);
   on('online', (names) => {
     $('#people').replaceChildren(...names.map((name) => el('li', name)));
   });
   on('message', (message) => {
-    rooms[message.room].push(message);
-    if (message.room !== current) { unread.add(message.room); return drawRooms(); }
+    const cached = history.get(message.channel);
+    if (cached && !cached.list.some((m) => m.id === message.id)) cached.list.push(message);
+    if (message.channel !== current) { unread.add(message.channel); return drawRooms(); }
+    if (!cached) return arriving.set(current, [...(arriving.get(current) || []), message]);
     const box = $('#messages');
     const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 80;
     box.querySelector('.empty')?.remove();
     box.append(drawMessage(message));
-    if (atBottom || message.name === me) box.scrollTop = box.scrollHeight;
+    if (atBottom || message.userId === me.id) box.scrollTop = box.scrollHeight;
   });
 }
+
+const channel = (id) => channels.find((c) => c.id === id);
 
 // textContent em tudo: ninguém consegue injetar HTML pelo chat
 function el(tag, text, className = '') {
@@ -149,39 +220,76 @@ function el(tag, text, className = '') {
 
 function drawMessage({ name, text, at }) {
   const node = el('div', '', 'msg');
-  const time = new Date(at).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+  const date = new Date(at);
+  const today = date.toDateString() === new Date().toDateString();
+  const time = today
+    ? date.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })
+    : date.toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
   node.append(el('strong', name), el('time', time), el('div', text));
   return node;
 }
 
 function drawRooms() {
-  $('#rooms').replaceChildren(...Object.keys(rooms).map((room) => {
-    const button = el('button', '# ' + room,
-      room === current ? 'active' : unread.has(room) ? 'unread' : '');
-    button.onclick = () => openRoom(room);
+  $('#rooms').replaceChildren(...channels.filter((c) => c.type === 'text').map((c) => {
+    const button = el('button', '# ' + c.name,
+      c.id === current ? 'active' : unread.has(c.id) ? 'unread' : '');
+    button.onclick = () => openRoom(c.id);
     return button;
   }));
 }
 
-function openRoom(room) {
-  if (room !== current) leaveScreen();
-  current = room;
-  drawScreen();
-  unread.delete(room);
-  drawRooms();
-  $('#title').textContent = '# ' + room;
-  $('#send input').placeholder = 'Mensagem em #' + room;
-  const list = rooms[room].map(drawMessage);
+function drawHistory() {
+  const list = history.get(current)?.list.map(drawMessage);
+  if (!list) return $('#messages').replaceChildren(el('p', 'Carregando...', 'empty'));
   $('#messages').replaceChildren(...(list.length ? list : [el('p', 'Nenhuma mensagem ainda. Mande a primeira.', 'empty')]));
-  $('#messages').scrollTop = $('#messages').scrollHeight;
-  $('#send input').focus();
 }
+
+async function openRoom(id) {
+  if (id !== current) leaveScreen();
+  current = id;
+  drawScreen();
+  unread.delete(id);
+  drawRooms();
+  const name = channel(id)?.name || '';
+  $('#title').textContent = '# ' + name;
+  $('#send input').placeholder = 'Mensagem em #' + name;
+  drawHistory();
+  $('#send input').focus();
+  if (!id || history.has(id)) return void ($('#messages').scrollTop = $('#messages').scrollHeight);
+  const data = await get('/messages?channel=' + id);
+  if (!data) return;
+  // junta com o que chegou pelo tempo real enquanto carregava
+  const arrived = arriving.get(id) || [];
+  arriving.delete(id);
+  const ids = new Set(data.messages.map((m) => m.id));
+  history.set(id, { list: [...data.messages, ...arrived.filter((m) => !ids.has(m.id))], complete: data.complete });
+  if (current !== id) return;
+  drawHistory();
+  $('#messages').scrollTop = $('#messages').scrollHeight;
+}
+
+// Rolou até o topo: busca as mensagens mais antigas
+$('#messages').onscroll = async () => {
+  const box = $('#messages');
+  const cached = history.get(current);
+  if (box.scrollTop > 60 || loadingOlder || !cached || cached.complete || !cached.list.length) return;
+  loadingOlder = true;
+  const id = current;
+  const data = await get(`/messages?channel=${id}&before=${cached.list[0].id}`);
+  loadingOlder = false;
+  if (!data || current !== id) return;
+  cached.list.unshift(...data.messages);
+  cached.complete = data.complete;
+  const fromBottom = box.scrollHeight - box.scrollTop;
+  box.prepend(...data.messages.map(drawMessage));
+  box.scrollTop = box.scrollHeight - fromBottom; // mantém o lugar onde a pessoa estava
+};
 
 // ---- Transmissão de tela (WebRTC, direto entre os navegadores) ----
 const RTC = { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] };
 let shares = new Map();     // sala -> quem transmite
 let stream = null;          // minha tela, quando estou transmitindo
-let shareRoom = '';
+let shareRoom = 0;
 const viewers = new Map();  // id de quem me assiste -> conexão
 let watching = null;        // { id, pc } de quem estou assistindo
 
@@ -218,7 +326,7 @@ $('#share').onclick = async () => {
 };
 
 async function announceShare() {
-  if (!await post('/share', { id: myId, room: shareRoom, on: true })) {
+  if (!await post('/share', { from: myId, channel: shareRoom, on: true })) {
     const reason = $('#status').textContent;
     await stopSharing();
     $('#status').textContent = reason;
@@ -231,7 +339,7 @@ async function stopSharing() {
   stream = null;
   closeViewers();
   drawScreen();
-  await post('/share', { id: myId, on: false });
+  await post('/share', { from: myId, on: false });
 }
 
 function closeViewers() {
@@ -314,13 +422,17 @@ function drawScreen() {
   if (share) $('#screenText').textContent = mine ? 'Você está transmitindo a tela' : share.name + ' está transmitindo a tela';
 }
 
-async function post(url, data) {
+const post = (url, data) => request(url, {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify(data),
+});
+const get = (url) => request(url, {});
+
+async function request(url, options) {
   try {
-    const res = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(data),
-    });
+    const res = await fetch(url, options);
+    if (res.status === 401) return location.reload(); // sessão expirou: volta para o login
     const body = await res.json();
     if (!res.ok) throw new Error(body.error);
     $('#status').textContent = '';
@@ -336,7 +448,7 @@ $('#send').onsubmit = async (e) => {
   const text = input.value.trim();
   if (!text) return;
   input.value = '';
-  const sent = await post('/messages', { room: current, name: me, text });
+  const sent = await post('/messages', { channel: current, text });
   if (!sent && !input.value) input.value = text; // devolve o texto se falhar
 };
 
@@ -344,11 +456,11 @@ $('#newRoom').onsubmit = async (e) => {
   e.preventDefault();
   const input = $('#newRoom input');
   if (!input.value.trim()) return;
-  const created = await post('/rooms', { room: input.value });
+  const created = await post('/channels', { name: input.value });
   if (!created) return;
   input.value = '';
-  rooms[created.room] ??= [];
-  openRoom(created.room);
+  if (!channel(created.id)) channels.push(created);
+  openRoom(created.id);
 };
 </script>
 </body>
