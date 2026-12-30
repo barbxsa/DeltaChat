@@ -414,6 +414,31 @@ async function handle(req, res) {
     return reply(res, 201, message);
   }
 
+  // Editar: só quem escreveu
+  if (route === 'POST /messages/edit') {
+    const body = await readJson(req);
+    const text = clean(body.text, 2000);
+    const message = await db.getMessage(Number(body.id) || 0);
+    if (!message) return reply(res, 404, { error: 'Mensagem não encontrada' });
+    if (message.user_id !== user.id) return reply(res, 403, { error: 'Só dá para editar as suas mensagens' });
+    if (!text) return reply(res, 400, { error: 'A mensagem não pode ficar vazia' });
+    const editedAt = await db.editMessage(message.id, text);
+    const change = { id: Number(message.id), channel: message.channel_id, text, editedAt };
+    broadcast('message-edited', change);
+    return reply(res, 200, change);
+  }
+
+  // Apagar: quem escreveu ou admin
+  if (route === 'POST /messages/delete') {
+    const body = await readJson(req);
+    const message = await db.getMessage(Number(body.id) || 0);
+    if (!message) return reply(res, 404, { error: 'Mensagem não encontrada' });
+    if (message.user_id !== user.id && !user.admin) return reply(res, 403, { error: 'Só dá para apagar as suas mensagens' });
+    await db.deleteMessage(message.id);
+    broadcast('message-deleted', { id: Number(message.id), channel: message.channel_id });
+    return reply(res, 200, {});
+  }
+
   if (route === 'POST /channels') {
     const body = await readJson(req);
     const type = body.type === 'voice' ? 'voice' : 'text';

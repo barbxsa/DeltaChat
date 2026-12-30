@@ -226,12 +226,13 @@ const toMessage = (row) => ({
   name: row.name,
   text: row.text,
   at: row.created_at.getTime(),
+  editedAt: row.edited_at ? row.edited_at.getTime() : null,
 });
 
 // As mensagens mais recentes do canal, ou as anteriores a "before" (para rolar para cima)
 async function listMessages(channelId, before, limit) {
   const rows = await query(
-    `SELECT m.id, m.channel_id, m.user_id, u.name, m.text, m.created_at
+    `SELECT m.id, m.channel_id, m.user_id, u.name, m.text, m.created_at, m.edited_at
      FROM messages m JOIN users u ON u.id = m.user_id
      WHERE m.channel_id = ? ${before ? 'AND m.id < ?' : ''}
      ORDER BY m.id DESC LIMIT ?`,
@@ -246,11 +247,21 @@ async function createMessage(channelId, user, text) {
     'INSERT INTO messages (channel_id, user_id, text, created_at) VALUES (?, ?, ?, ?)',
     [channelId, user.id, text, at],
   );
-  return { id: Number(result.insertId), channel: channelId, userId: user.id, name: user.name, text, at: at.getTime() };
+  return { id: Number(result.insertId), channel: channelId, userId: user.id, name: user.name, text, at: at.getTime(), editedAt: null };
 }
+
+const getMessage = async (id) => (await query('SELECT id, channel_id, user_id FROM messages WHERE id = ?', [id]))[0];
+
+async function editMessage(id, text) {
+  const editedAt = new Date();
+  await query('UPDATE messages SET text = ?, edited_at = ? WHERE id = ?', [text, editedAt, id]);
+  return editedAt.getTime();
+}
+
+const deleteMessage = (id) => query('DELETE FROM messages WHERE id = ?', [id]);
 
 module.exports = {
   connect, createUser, getUser, updateProfile, setUserImage, getMedia, deleteChannel,
   findUserByName, createSession, findSessionUser, deleteSession,
-  deleteExpiredSessions, listChannels, createChannel, listUsers, countChannels, listMessages, createMessage,
+  deleteExpiredSessions, listChannels, createChannel, listUsers, countChannels, listMessages, createMessage, getMessage, editMessage, deleteMessage,
 };

@@ -134,6 +134,19 @@
   .msg .text { white-space:pre-wrap; overflow-wrap:anywhere; color:var(--text); }
   .msg .text a { color:var(--link); text-decoration:none; }
   .msg .text a:hover { text-decoration:underline; }
+  .msg .tools { position:absolute; right:16px; top:-14px; display:none; padding:2px; border-radius:6px; background:var(--main); border:1px solid #26272b; box-shadow:0 2px 8px rgba(0,0,0,.25); z-index:2; }
+  .msg:hover .tools { display:flex; }
+  .msg.editing .tools { display:none; }
+  .msg .tools button { width:30px; height:30px; display:grid; place-items:center; border-radius:4px; color:var(--muted); font-size:14px; }
+  .msg .tools button:hover { background:var(--hover); color:var(--text); }
+  .msg .tools button.danger:hover { color:var(--red); }
+  .msg .edited { margin-left:4px; font-size:11px; color:var(--muted); white-space:nowrap; }
+  .msg.editing { background:#2e3035; }
+  .edit-box { margin:4px 0 2px; padding:0 12px; border-radius:8px; background:var(--input); }
+  .edit-box textarea { width:100%; min-height:44px; padding:11px 0; border:0; outline:0; resize:none; background:none; color:var(--text); line-height:1.375; }
+  .edit-hint { font-size:12px; color:var(--muted); }
+  .edit-hint button { color:var(--link); font-size:12px; }
+  .edit-hint button:hover { text-decoration:underline; }
 
   #send { flex:none; padding:0 16px 24px; }
   #send .box { display:flex; align-items:flex-end; gap:4px; padding:0 8px 0 16px; border-radius:8px; background:var(--input); }
@@ -667,6 +680,20 @@ function connect() {
   });
   on('signal', handleSignal);
   on('online', (ids) => { onlineIds = ids; drawMembers(); });
+  on('message-edited', ({ id, channel: where, text, editedAt }) => {
+    const message = history.get(where)?.list.find((m) => m.id === id);
+    if (!message) return;
+    message.text = text;
+    message.editedAt = editedAt;
+    if (where === current) redrawMessages();
+  });
+  on('message-deleted', ({ id, channel: where }) => {
+    const cached = history.get(where);
+    if (!cached) return;
+    cached.list = cached.list.filter((m) => m.id !== id);
+    if (editing?.id === id) editing = null;
+    if (where === current) redrawMessages();
+  });
   on('message', (message) => {
     const cached = history.get(message.channel);
     if (cached?.list.some((m) => m.id === message.id)) return; // já estava na tela
@@ -741,6 +768,7 @@ function addLinks(node, text) {
 
 function drawMessage(message, head) {
   const node = el('div', '', head ? 'msg head' : 'msg');
+  node.dataset.id = message.id;
   if (head) {
     const meta = el('div', '', 'meta');
     const time = el('time', when(message.at));
@@ -752,11 +780,119 @@ function drawMessage(message, head) {
     node.append(el('time', hm(message.at), 'side'));
   }
   if (mentionsMe(message)) node.classList.add('mentioned');
+  if (editing?.id === message.id) {
+    node.classList.add('editing');
+    node.append(editBox(message));
+    return node;
+  }
   const text = el('div', '', 'text');
   addText(text, message.text);
+  if (message.editedAt) {
+    const mark = el('span', '(editado)', 'edited');
+    mark.title = 'Editado ' + when(message.editedAt).toLowerCase();
+    text.append(mark);
+  }
   node.append(text);
   addEmbeds(node, text, message.text);
+  const tools = messageTools(message);
+  if (tools) node.append(tools);
   return node;
+}
+
+// ---- Editar e apagar mensagens ----
+let editing = null; // { id, value } da mensagem sendo editada
+
+const findMessage = (id) => history.get(current)?.list.find((m) => m.id === id);
+
+function toolButton(iconName, label, action, className = '') {
+  const button = el('button', '', className);
+  button.type = 'button';
+  button.title = label;
+  button.setAttribute('aria-label', label);
+  button.append(icon(iconName));
+  button.onclick = action;
+  return button;
+}
+
+function messageTools(message) {
+  const tools = el('div', '', 'tools');
+  if (message.userId === me.id) tools.append(toolButton('fa-pen', 'Editar', () => startEdit(message.id)));
+  if (message.userId === me.id || me.admin) {
+    tools.append(toolButton('fa-trash', 'Apagar (Shift apaga sem perguntar)', (e) => removeMessage(message.id, e.shiftKey), 'danger'));
+  }
+  return tools.children.length ? tools : null;
+}
+
+// <@id> volta a ser @Nome dentro da caixa de edição
+const decodeMentions = (text) => text.replace(/<@(\d+)>/g, (all, id) => (users.has(Number(id)) ? '@' + users.get(Number(id)) : all));
+
+function editBox(message) {
+  const wrap = el('div');
+  const box = el('div', '', 'edit-box');
+  const area = document.createElement('textarea');
+  area.maxLength = 2000;
+  area.rows = 1;
+  area.value = editing.value;
+  area.setAttribute('aria-label', 'Editar mensagem');
+  const fit = () => { area.style.height = 'auto'; area.style.height = area.scrollHeight + 'px'; };
+  area.oninput = () => { editing.value = area.value; fit(); };
+  area.onkeydown = (e) => {
+    if (e.key === 'Escape') { e.preventDefault(); cancelEdit(); }
+    else if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); saveEdit(message); }
+  };
+  box.append(area);
+  const hint = el('div', 'esc para ', 'edit-hint');
+  const cancel = el('button', 'cancelar');
+  cancel.type = 'button';
+  cancel.onclick = cancelEdit;
+  const save = el('button', 'salvar');
+  save.type = 'button';
+  save.onclick = () => saveEdit(message);
+  hint.append(cancel, ' • enter para ', save);
+  wrap.append(box, hint);
+  requestAnimationFrame(() => {
+    fit();
+    if (document.activeElement !== area) {
+      area.focus();
+      area.setSelectionRange(area.value.length, area.value.length);
+    }
+  });
+  return wrap;
+}
+
+function startEdit(id) {
+  const message = findMessage(id);
+  if (!message || message.userId !== me.id) return;
+  editing = { id, value: decodeMentions(message.text) };
+  redrawMessages();
+}
+
+function cancelEdit() {
+  editing = null;
+  redrawMessages();
+  composer.focus();
+}
+
+async function saveEdit(message) {
+  const text = editing.value.trim();
+  if (!text) return removeMessage(message.id, false);
+  if (text === decodeMentions(message.text)) return cancelEdit();
+  const done = await post('/messages/edit', { id: message.id, text: encodeMentions(text) });
+  if (done) cancelEdit();
+}
+
+async function removeMessage(id, skipConfirm) {
+  if (!skipConfirm && !await confirmAction('Apagar mensagem', 'Tem certeza de que quer apagar esta mensagem?', 'Apagar')) return;
+  await post('/messages/delete', { id });
+}
+
+// Redesenha as mensagens do canal aberto sem tirar a pessoa do lugar
+function redrawMessages() {
+  if (!history.has(current) || channel(current)?.type === 'voice') return;
+  const box = $('#messages');
+  const fromBottom = box.scrollHeight - box.scrollTop;
+  drawHistory();
+  box.scrollTop = box.scrollHeight - fromBottom;
 }
 
 // ---- GIFs e imagens no chat ----
@@ -947,12 +1083,7 @@ function redrawPeople() {
   drawMembers();
   drawChannels();
   if (channel(current)?.type === 'voice') drawVoiceView();
-  else if (history.has(current)) {
-    const box = $('#messages');
-    const fromBottom = box.scrollHeight - box.scrollTop;
-    drawHistory();
-    box.scrollTop = box.scrollHeight - fromBottom;
-  }
+  else redrawMessages();
 }
 
 // ---- Cartão de perfil ----
@@ -1102,7 +1233,7 @@ $('#menu').onclick = () => $('#app').classList.add('drawer');
 $('#scrim').onclick = closeDrawer;
 
 async function openRoom(id) {
-  if (id !== current) leaveScreen();
+  if (id !== current) { leaveScreen(); editing = null; }
   current = id;
   const voice = channel(id)?.type === 'voice';
   $('#messages').hidden = voice;
@@ -1690,6 +1821,11 @@ composer.onkeydown = (e) => {
       $('#suggest').hidden = true;
       return;
     }
+  }
+  if (e.key === 'ArrowUp' && !composer.value) {
+    const mine = history.get(current)?.list.filter((m) => m.userId === me.id).at(-1);
+    if (mine) { e.preventDefault(); startEdit(mine.id); }
+    return;
   }
   if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
     e.preventDefault();
