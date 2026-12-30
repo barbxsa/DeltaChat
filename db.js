@@ -111,6 +111,7 @@ async function connect() {
   await addColumn('users', 'banner_id', 'BIGINT UNSIGNED NULL');
   await addColumn('users', 'color', 'CHAR(7) NULL');
   await addColumn('users', 'bio', 'VARCHAR(190) NULL');
+  await addColumn('messages', 'attachments', 'TEXT NULL'); // JSON: [{ id, w, h }] das imagens da mensagem
   const [[{ total }]] = await pool.query('SELECT COUNT(*) AS total FROM channels');
   if (total === 0) {
     const now = new Date();
@@ -215,9 +216,41 @@ async function createChannel(name, type) {
 }
 
 const listUsers = async () => (await query(`SELECT ${USER_FIELDS} FROM users u ORDER BY u.name`)).map(toUser);
-const deleteChannel = (id) => query('DELETE FROM channels WHERE id = ?', [id]);
+// Ids das imagens guardadas nas mensagens (para apagar junto com elas)
+function attachmentIds(rows) {
+  return rows.flatMap((row) => parseAttachments(row.attachments).map((a) => a.id));
+}
+async function deleteMedia(ids) {
+  if (ids.length) await query('DELETE FROM media WHERE id IN (?)', [ids]);
+}
+
+async function deleteChannel(id) {
+  const rows = await query('SELECT attachments FROM messages WHERE channel_id = ? AND attachments IS NOT NULL', [id]);
+  await query('DELETE FROM channels WHERE id = ?', [id]);
+  await deleteMedia(attachmentIds(rows));
+}
+
+// Imagem enviada no chat: entra na tabela media e a mensagem guarda o id
+async function saveAttachment(userId, mime, data) {
+  const result = await query(
+    'INSERT INTO media (user_id, mime, data, created_at) VALUES (?, ?, ?, ?)',
+    [userId, mime, data, new Date()],
+  );
+  return Number(result.insertId);
+}
+
+// Confere quais destas imagens são mesmo desta pessoa
+async function ownedMedia(ids, userId) {
+  if (!ids.length) return new Set();
+  const rows = await query('SELECT id FROM media WHERE id IN (?) AND user_id = ?', [ids, userId]);
+  return new Set(rows.map((row) => Number(row.id)));
+}
 
 const countChannels = async () => (await query('SELECT COUNT(*) AS total FROM channels'))[0].total;
+
+function parseAttachments(value) {
+  try { return value ? JSON.parse(value) : []; } catch { return []; }
+}
 
 const toMessage = (row) => ({
   id: Number(row.id),
@@ -227,12 +260,13 @@ const toMessage = (row) => ({
   text: row.text,
   at: row.created_at.getTime(),
   editedAt: row.edited_at ? row.edited_at.getTime() : null,
+  attachments: parseAttachments(row.attachments),
 });
 
 // As mensagens mais recentes do canal, ou as anteriores a "before" (para rolar para cima)
 async function listMessages(channelId, before, limit) {
   const rows = await query(
-    `SELECT m.id, m.channel_id, m.user_id, u.name, m.text, m.created_at, m.edited_at
+    `SELECT m.id, m.channel_id, m.user_id, u.name, m.text, m.created_at, m.edited_at, m.attachments
      FROM messages m JOIN users u ON u.id = m.user_id
      WHERE m.channel_id = ? ${before ? 'AND m.id < ?' : ''}
      ORDER BY m.id DESC LIMIT ?`,
@@ -241,16 +275,22 @@ async function listMessages(channelId, before, limit) {
   return rows.reverse().map(toMessage);
 }
 
-async function createMessage(channelId, user, text) {
+async function createMessage(channelId, user, text, attachments = []) {
   const at = new Date();
   const result = await query(
-    'INSERT INTO messages (channel_id, user_id, text, created_at) VALUES (?, ?, ?, ?)',
-    [channelId, user.id, text, at],
+    'INSERT INTO messages (channel_id, user_id, text, created_at, attachments) VALUES (?, ?, ?, ?, ?)',
+    [channelId, user.id, text, at, attachments.length ? JSON.stringify(attachments) : null],
   );
-  return { id: Number(result.insertId), channel: channelId, userId: user.id, name: user.name, text, at: at.getTime(), editedAt: null };
+  return {
+    id: Number(result.insertId), channel: channelId, userId: user.id, name: user.name,
+    text, at: at.getTime(), editedAt: null, attachments,
+  };
 }
 
-const getMessage = async (id) => (await query('SELECT id, channel_id, user_id FROM messages WHERE id = ?', [id]))[0];
+async function getMessage(id) {
+  const row = (await query('SELECT id, channel_id, user_id, attachments FROM messages WHERE id = ?', [id]))[0];
+  return row && { ...row, attachments: parseAttachments(row.attachments) };
+}
 
 async function editMessage(id, text) {
   const editedAt = new Date();
@@ -258,10 +298,13 @@ async function editMessage(id, text) {
   return editedAt.getTime();
 }
 
-const deleteMessage = (id) => query('DELETE FROM messages WHERE id = ?', [id]);
+async function deleteMessage(message) {
+  await query('DELETE FROM messages WHERE id = ?', [message.id]);
+  await deleteMedia(message.attachments.map((a) => a.id));
+}
 
 module.exports = {
   connect, createUser, getUser, updateProfile, setUserImage, getMedia, deleteChannel,
   findUserByName, createSession, findSessionUser, deleteSession,
-  deleteExpiredSessions, listChannels, createChannel, listUsers, countChannels, listMessages, createMessage, getMessage, editMessage, deleteMessage,
+  deleteExpiredSessions, listChannels, createChannel, listUsers, countChannels, listMessages, createMessage, getMessage, editMessage, deleteMessage, saveAttachment, ownedMedia,
 };

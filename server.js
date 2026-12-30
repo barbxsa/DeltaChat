@@ -404,12 +404,27 @@ async function handle(req, res) {
     return reply(res, 200, { messages, complete: messages.length < PAGE_SIZE });
   }
 
+  // Imagem colada ou arrastada no chat: sobe primeiro, depois vai junto com a mensagem
+  if (route === 'POST /attachments') {
+    if (!String(req.headers['content-type']).startsWith('image/')) return reply(res, 400, { error: 'Envie uma imagem' });
+    const data = await readBody(req, MAX_IMAGE);
+    const mime = imageType(data);
+    if (!mime) return reply(res, 400, { error: 'Use uma imagem GIF, PNG, JPG ou WEBP' });
+    return reply(res, 201, { id: await db.saveAttachment(user.id, mime, data) });
+  }
+
   if (route === 'POST /messages') {
     const body = await readJson(req);
     const text = clean(body.text, 2000);
     const channel = (await db.listChannels()).find((c) => c.id === body.channel);
-    if (!text || !channel) return reply(res, 400, { error: 'Mensagem inválida' });
-    const message = await db.createMessage(channel.id, user, text);
+    // Até 4 imagens, todas enviadas por esta pessoa
+    const wanted = (Array.isArray(body.attachments) ? body.attachments : []).slice(0, 4)
+      .map((a) => ({ id: Number(a?.id), w: Math.round(Number(a?.w)) || null, h: Math.round(Number(a?.h)) || null }))
+      .filter((a) => Number.isInteger(a.id) && a.id > 0);
+    const owned = await db.ownedMedia(wanted.map((a) => a.id), user.id);
+    const attachments = wanted.filter((a) => owned.has(a.id));
+    if ((!text && !attachments.length) || !channel) return reply(res, 400, { error: 'Mensagem inválida' });
+    const message = await db.createMessage(channel.id, user, text, attachments);
     broadcast('message', message);
     return reply(res, 201, message);
   }
@@ -421,7 +436,7 @@ async function handle(req, res) {
     const message = await db.getMessage(Number(body.id) || 0);
     if (!message) return reply(res, 404, { error: 'Mensagem não encontrada' });
     if (message.user_id !== user.id) return reply(res, 403, { error: 'Só dá para editar as suas mensagens' });
-    if (!text) return reply(res, 400, { error: 'A mensagem não pode ficar vazia' });
+    if (!text && !message.attachments.length) return reply(res, 400, { error: 'A mensagem não pode ficar vazia' });
     const editedAt = await db.editMessage(message.id, text);
     const change = { id: Number(message.id), channel: message.channel_id, text, editedAt };
     broadcast('message-edited', change);
@@ -434,7 +449,7 @@ async function handle(req, res) {
     const message = await db.getMessage(Number(body.id) || 0);
     if (!message) return reply(res, 404, { error: 'Mensagem não encontrada' });
     if (message.user_id !== user.id && !user.admin) return reply(res, 403, { error: 'Só dá para apagar as suas mensagens' });
-    await db.deleteMessage(message.id);
+    await db.deleteMessage(message);
     broadcast('message-deleted', { id: Number(message.id), channel: message.channel_id });
     return reply(res, 200, {});
   }

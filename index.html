@@ -149,7 +149,27 @@
   .edit-hint button:hover { text-decoration:underline; }
 
   #send { flex:none; padding:0 16px 24px; }
-  #send .box { display:flex; align-items:flex-end; gap:4px; padding:0 8px 0 16px; border-radius:8px; background:var(--input); }
+  #send .box { display:flex; align-items:flex-end; gap:4px; padding:0 8px; border-radius:8px; background:var(--input); }
+  #attach { width:24px; height:24px; margin:10px 8px 10px 4px !important; border-radius:50%; background:#b5bac1; color:var(--input); font-size:13px; }
+  #attach:hover { background:var(--bright); color:var(--input); }
+  #pending { display:flex; gap:12px; overflow-x:auto; padding:12px 16px; margin-bottom:2px; border-radius:8px 8px 0 0; background:var(--input); border-bottom:1px solid var(--line); }
+  #pending:empty { display:none; }
+  #pending:not(:empty) + .box { border-radius:0 0 8px 8px; }
+  .pending { position:relative; flex:none; width:180px; padding:8px; border-radius:6px; background:var(--side); }
+  .pending img { display:block; width:100%; height:140px; object-fit:contain; border-radius:4px; background:var(--rail); }
+  .pending span { display:block; margin-top:6px; font-size:12px; color:var(--muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .pending button { position:absolute; top:-8px; right:-8px; width:28px; height:28px; display:grid; place-items:center; border-radius:6px; background:var(--main); color:var(--red); box-shadow:0 2px 6px rgba(0,0,0,.3); }
+  .pending button:hover { background:var(--hover); }
+  #dropZone { position:fixed; inset:0; z-index:40; display:grid; place-items:center; background:rgba(0,0,0,.6); pointer-events:none; }
+  #dropZone div { padding:32px 48px; border-radius:12px; border:2px dashed #fff; background:var(--accent); color:#fff; text-align:center; font-size:20px; font-weight:600; }
+  #dropZone i { display:block; margin-bottom:10px; font-size:40px; }
+  .attachment { cursor:zoom-in; }
+  .attachments { display:flex; flex-wrap:wrap; align-items:flex-start; gap:8px; margin-top:2px; }
+  .attachments .embed { margin-top:4px; }
+  #lightbox { position:fixed; inset:0; z-index:50; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:10px; padding:24px; background:rgba(0,0,0,.85); }
+  #lightbox img { max-width:100%; max-height:calc(100dvh - 90px); border-radius:4px; }
+  #lightbox a { color:var(--bright); font-size:14px; opacity:.8; }
+  #lightbox a:hover { opacity:1; text-decoration:underline; }
   #composer { flex:1; min-height:44px; max-height:50dvh; padding:11px 0; border:0; outline:0; resize:none; background:none; color:var(--text); line-height:1.375; }
   #composer::placeholder { color:#6d6f78; }
   #send .icon-btn { margin-bottom:6px; }
@@ -370,7 +390,10 @@
         <section id="voiceView" hidden></section>
         <form id="send">
           <div id="suggest" hidden></div>
+          <div id="pending"></div>
           <div class="box">
+            <button type="button" id="attach" class="icon-btn" title="Enviar imagem" aria-label="Enviar imagem"><i class="fa-solid fa-plus"></i></button>
+            <input type="file" id="attachFile" accept="image/gif,image/png,image/jpeg,image/webp" multiple hidden>
             <textarea id="composer" rows="1" maxlength="2000" aria-label="Mensagem"></textarea>
             <button class="icon-btn" title="Enviar" aria-label="Enviar"><i class="fa-solid fa-paper-plane"></i></button>
           </div>
@@ -384,6 +407,8 @@
 <div id="status" role="status"></div>
 <div id="audios" hidden></div>
 <div id="card" hidden></div>
+<div id="dropZone" hidden><div><i class="fa-solid fa-image"></i><span id="dropText">Solte para enviar</span></div></div>
+<div id="lightbox" hidden><img alt=""><a target="_blank" rel="noopener noreferrer">Abrir original</a></div>
 
 <dialog id="profileDialog">
   <form id="profileForm">
@@ -793,7 +818,18 @@ function drawMessage(message, head) {
     text.append(mark);
   }
   node.append(text);
+  if (!message.text && !message.editedAt) text.hidden = true; // só imagem, sem texto
   addEmbeds(node, text, message.text);
+  if (message.attachments?.length) {
+    const gallery = el('div', '', 'attachments');
+    for (const image of message.attachments) {
+      const link = embedImage(mediaUrl(image.id), mediaUrl(image.id), image.w, image.h);
+      link.classList.add('attachment');
+      link.onclick = (e) => { e.preventDefault(); openLightbox(mediaUrl(image.id)); };
+      gallery.append(link);
+    }
+    node.append(gallery);
+  }
   const tools = messageTools(message);
   if (tools) node.append(tools);
   return node;
@@ -875,7 +911,7 @@ function cancelEdit() {
 
 async function saveEdit(message) {
   const text = editing.value.trim();
-  if (!text) return removeMessage(message.id, false);
+  if (!text && !message.attachments?.length) return removeMessage(message.id, false);
   if (text === decodeMentions(message.text)) return cancelEdit();
   const done = await post('/messages/edit', { id: message.id, text: encodeMentions(text) });
   if (done) cancelEdit();
@@ -1833,15 +1869,127 @@ composer.onkeydown = (e) => {
   }
 };
 
+let sending = false;
 $('#send').onsubmit = async (e) => {
   e.preventDefault();
   const text = composer.value.trim();
-  if (!text) return;
+  if ((!text && !pending.length) || sending) return;
+  sending = true;
+  const files = pending;
   composer.value = '';
   fitComposer();
-  const sent = await post('/messages', { channel: current, text: encodeMentions(text) });
-  if (!sent && !composer.value) { composer.value = text; fitComposer(); } // devolve o texto se falhar
+  let attachments = [];
+  if (files.length) {
+    setStatus(files.length === 1 ? 'Enviando imagem...' : `Enviando ${files.length} imagens...`);
+    attachments = await uploadAttachments(files);
+  }
+  const sent = attachments && await post('/messages', { channel: current, text: encodeMentions(text), attachments });
+  sending = false;
+  if (sent) clearPending();
+  else if (!composer.value) { composer.value = text; fitComposer(); } // devolve o texto se falhar
 };
+
+// ---- Imagens no chat: colar, arrastar ou escolher ----
+let pending = []; // [{ file, url }] esperando o envio
+
+function addFiles(list) {
+  const images = [...list].filter((file) => /^image\/(gif|png|jpeg|webp)$/.test(file.type));
+  if (!images.length) return false;
+  for (const file of images) {
+    if (pending.length >= 4) { setStatus('Dá para mandar até 4 imagens por mensagem'); break; }
+    if (file.type === 'image/gif' && file.size > 8 * 1024 * 1024) { setStatus('O GIF precisa ter até 8 MB'); continue; }
+    pending.push({ file, url: URL.createObjectURL(file) });
+  }
+  drawPending();
+  composer.focus();
+  return true;
+}
+
+function drawPending() {
+  $('#pending').replaceChildren(...pending.map((item, i) => {
+    const card = el('div', '', 'pending');
+    const img = document.createElement('img');
+    img.src = item.url;
+    img.alt = '';
+    const remove = el('button', '');
+    remove.type = 'button';
+    remove.title = 'Remover';
+    remove.setAttribute('aria-label', 'Remover imagem');
+    remove.append(icon('fa-trash'));
+    remove.onclick = () => {
+      URL.revokeObjectURL(item.url);
+      pending.splice(i, 1);
+      drawPending();
+    };
+    card.append(img, el('span', item.file.name || 'imagem colada'), remove);
+    return card;
+  }));
+}
+
+function clearPending() {
+  for (const item of pending) URL.revokeObjectURL(item.url);
+  pending = [];
+  drawPending();
+}
+
+// Sobe cada imagem (prints grandes são reduzidos; GIF vai como está) e devolve [{ id, w, h }]
+async function uploadAttachments(files) {
+  try {
+    const result = [];
+    for (const { file } of files) {
+      const image = await shrink(file, 2560, 2560);
+      const bitmap = await createImageBitmap(image);
+      const res = await fetch('/attachments', { method: 'POST', headers: { 'Content-Type': image.type || 'image/webp' }, body: image });
+      const body = await res.json();
+      if (!res.ok) throw new Error(body.error);
+      result.push({ id: body.id, w: bitmap.width, h: bitmap.height });
+    }
+    return result;
+  } catch (error) {
+    setStatus('Não deu para enviar a imagem: ' + (error.message || 'arquivo inválido'));
+    sending = false;
+    return null;
+  }
+}
+
+$('#attach').onclick = () => $('#attachFile').click();
+$('#attachFile').onchange = (e) => { addFiles(e.target.files); e.target.value = ''; };
+composer.addEventListener('paste', (e) => {
+  if (addFiles(e.clipboardData?.files || [])) e.preventDefault();
+});
+
+// Arrastar arquivos para a janela
+let dragDepth = 0;
+const draggingFiles = (e) => [...(e.dataTransfer?.types || [])].includes('Files');
+const canDrop = () => channel(current)?.type === 'text';
+document.addEventListener('dragenter', (e) => {
+  if (!draggingFiles(e) || !canDrop()) return;
+  dragDepth++;
+  $('#dropText').textContent = 'Solte para enviar em #' + (channel(current)?.name || '');
+  $('#dropZone').hidden = false;
+});
+document.addEventListener('dragleave', (e) => {
+  if (!draggingFiles(e)) return;
+  dragDepth = Math.max(0, dragDepth - 1);
+  if (!dragDepth) $('#dropZone').hidden = true;
+});
+document.addEventListener('dragover', (e) => { if (draggingFiles(e)) e.preventDefault(); });
+document.addEventListener('drop', (e) => {
+  if (!draggingFiles(e)) return;
+  e.preventDefault();
+  dragDepth = 0;
+  $('#dropZone').hidden = true;
+  if (canDrop()) addFiles(e.dataTransfer.files);
+});
+
+// Ver imagem grande
+function openLightbox(src) {
+  $('#lightbox img').src = src;
+  $('#lightbox a').href = src;
+  $('#lightbox').hidden = false;
+}
+$('#lightbox').onclick = (e) => { if (e.target.tagName !== 'A') $('#lightbox').hidden = true; };
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') $('#lightbox').hidden = true; });
 
 // ---- Criar canal ----
 let newType = 'text';
