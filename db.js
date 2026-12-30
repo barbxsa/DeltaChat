@@ -132,6 +132,7 @@ async function connect() {
   }
   await addColumn('users', 'status', "VARCHAR(10) NOT NULL DEFAULT 'online'");
   await addColumn('messages', 'attachments', 'TEXT NULL'); // JSON: [{ id, w, h }] das imagens da mensagem
+  await addColumn('messages', 'reply_to', 'BIGINT UNSIGNED NULL'); // mensagem respondida (pode ter sido apagada)
   const [[{ total }]] = await pool.query('SELECT COUNT(*) AS total FROM channels');
   if (total === 0) {
     const now = new Date();
@@ -307,13 +308,27 @@ const toMessage = (row) => ({
   editedAt: row.edited_at ? row.edited_at.getTime() : null,
   attachments: parseAttachments(row.attachments),
   reactions: {}, // reação -> [ids de quem reagiu]
+  reply: row.reply_to ? toReply(row) : null,
 });
+
+// Resumo da mensagem respondida: quem escreveu e o começo do texto
+const REPLY_SNIPPET = 200;
+function toReply(row) {
+  if (!row.r_id) return { id: Number(row.reply_to), deleted: true };
+  return {
+    id: Number(row.r_id), userId: row.r_user, name: row.r_name,
+    text: row.r_text.slice(0, REPLY_SNIPPET), image: Boolean(row.r_attachments),
+  };
+}
+const REPLY_FIELDS = 'r.id AS r_id, r.user_id AS r_user, ru.name AS r_name, r.text AS r_text, r.attachments AS r_attachments';
+const REPLY_JOIN = 'LEFT JOIN messages r ON r.id = m.reply_to LEFT JOIN users ru ON ru.id = r.user_id';
 
 // As mensagens mais recentes do canal, ou as anteriores a "before" (para rolar para cima)
 async function listMessages(channelId, before, limit) {
   const rows = await query(
-    `SELECT m.id, m.channel_id, m.user_id, u.name, m.text, m.created_at, m.edited_at, m.attachments
-     FROM messages m JOIN users u ON u.id = m.user_id
+    `SELECT m.id, m.channel_id, m.user_id, u.name, m.text, m.created_at, m.edited_at, m.attachments, m.reply_to,
+       ${REPLY_FIELDS}
+     FROM messages m JOIN users u ON u.id = m.user_id ${REPLY_JOIN}
      WHERE m.channel_id = ? ${before ? 'AND m.id < ?' : ''}
      ORDER BY m.id DESC LIMIT ?`,
     before ? [channelId, before, limit] : [channelId, limit],
@@ -349,16 +364,26 @@ async function countReactionKinds(messageId) {
   return (await query('SELECT COUNT(DISTINCT reaction) AS kinds FROM reactions WHERE message_id = ?', [messageId]))[0].kinds;
 }
 
-async function createMessage(channelId, user, text, attachments = []) {
+async function createMessage(channelId, user, text, attachments = [], reply = null) {
   const at = new Date();
   const result = await query(
-    'INSERT INTO messages (channel_id, user_id, text, created_at, attachments) VALUES (?, ?, ?, ?, ?)',
-    [channelId, user.id, text, at, attachments.length ? JSON.stringify(attachments) : null],
+    'INSERT INTO messages (channel_id, user_id, text, created_at, attachments, reply_to) VALUES (?, ?, ?, ?, ?, ?)',
+    [channelId, user.id, text, at, attachments.length ? JSON.stringify(attachments) : null, reply?.id || null],
   );
   return {
     id: Number(result.insertId), channel: channelId, userId: user.id, name: user.name,
-    text, at: at.getTime(), editedAt: null, attachments, reactions: {},
+    text, at: at.getTime(), editedAt: null, attachments, reactions: {}, reply,
   };
+}
+
+// Resumo de uma mensagem para quem vai responder a ela (null se não existe)
+async function replyTarget(id) {
+  const row = (await query(
+    `SELECT m.channel_id, m.id AS reply_to, ${REPLY_FIELDS}
+     FROM messages m ${REPLY_JOIN.replace('r.id = m.reply_to', 'r.id = m.id')} WHERE m.id = ?`,
+    [id],
+  ))[0];
+  return row && { channel: row.channel_id, reply: toReply(row) };
 }
 
 async function getMessage(id) {
@@ -380,5 +405,5 @@ async function deleteMessage(message) {
 module.exports = {
   connect, createUser, getUser, updateProfile, updateStatus, setUserImage, getMedia, deleteChannel, renameChannel, reorderChannels,
   findUserByName, createSession, findSessionUser, deleteSession,
-  deleteExpiredSessions, listChannels, createChannel, listUsers, countChannels, listMessages, createMessage, getMessage, editMessage, deleteMessage, saveAttachment, ownedMedia, setReaction, countReactionKinds,
+  deleteExpiredSessions, listChannels, createChannel, listUsers, countChannels, listMessages, createMessage, replyTarget, getMessage, editMessage, deleteMessage, saveAttachment, ownedMedia, setReaction, countReactionKinds,
 };

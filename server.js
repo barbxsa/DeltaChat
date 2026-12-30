@@ -544,7 +544,14 @@ async function handle(req, res) {
     const owned = await db.ownedMedia(wanted.map((a) => a.id), user.id);
     const attachments = wanted.filter((a) => owned.has(a.id));
     if ((!text && !attachments.length) || !channel) return reply(res, 400, { error: 'Mensagem inválida' });
-    const message = await db.createMessage(channel.id, user, text, attachments);
+    // Resposta: a mensagem original precisa existir e estar no mesmo canal
+    let answer = null;
+    if (body.replyTo != null) {
+      const target = await db.replyTarget(Number(body.replyTo) || 0);
+      if (!target || target.channel !== channel.id) return reply(res, 400, { error: 'A mensagem que você está respondendo não existe mais' });
+      answer = target.reply;
+    }
+    const message = await db.createMessage(channel.id, user, text, attachments, answer);
     broadcast('message', message);
     return reply(res, 201, message);
   }

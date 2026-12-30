@@ -155,6 +155,25 @@
   .msg .tools button { width:30px; height:30px; display:grid; place-items:center; border-radius:4px; color:var(--muted); font-size:14px; }
   .msg .tools button:hover { background:var(--hover); color:var(--text); }
   .msg .tools button.danger:hover { color:var(--red); }
+  .msg.reply > .avatar { top:28px; }
+  .reply-to { position:relative; display:flex; align-items:center; gap:4px; min-width:0; margin-bottom:2px; font-size:13px; line-height:18px; color:var(--muted); cursor:pointer; }
+  .reply-to::before { content:""; position:absolute; left:-37px; top:9px; width:31px; height:12px; border-left:2px solid #4e5058; border-top:2px solid #4e5058; border-top-left-radius:6px; }
+  .msg .reply-to .avatar { position:static; flex:none; width:16px; height:16px; font-size:7px; }
+  .reply-to b { flex:none; font-weight:600; color:var(--bright); }
+  .reply-to .snip { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .reply-to .snip i { margin-right:4px; }
+  .reply-to:hover .snip { color:var(--text); }
+  .reply-to.gone { cursor:default; font-style:italic; }
+  .msg.flash { animation:flash 1.6s ease-out; }
+  @keyframes flash { from { background:rgba(88,101,242,.3); } to { background:transparent; } }
+  #replyBar { display:flex; align-items:center; gap:8px; padding:8px 12px 8px 16px; border-radius:8px 8px 0 0; background:var(--side); color:var(--muted); font-size:14px; }
+  #replyBar[hidden] { display:none; }
+  #replyBar span { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  #replyBar b { color:var(--text); font-weight:600; }
+  #replyBar button { width:24px; height:24px; display:grid; place-items:center; border-radius:50%; color:var(--muted); }
+  #replyBar button:hover { color:var(--bright); }
+  #send:has(#replyBar:not([hidden])) .box, #send:has(#replyBar:not([hidden])) #pending { border-radius:0 0 8px 8px; }
+  #send:has(#replyBar:not([hidden])) #pending:not(:empty) ~ .box { border-radius:0 0 8px 8px; }
   .msg .edited { margin-left:4px; font-size:11px; color:var(--muted); white-space:nowrap; }
   .msg.editing { background:#2e3035; }
   .edit-box { margin:4px 0 2px; padding:0 12px; border-radius:8px; background:var(--input); }
@@ -451,6 +470,7 @@
         <section id="voiceView" hidden></section>
         <form id="send">
           <div id="suggest" hidden></div>
+          <div id="replyBar" hidden><span>Respondendo a <b id="replyName"></b></span><button type="button" id="cancelReply" title="Cancelar resposta" aria-label="Cancelar resposta"><i class="fa-solid fa-circle-xmark"></i></button></div>
           <div id="pending"></div>
           <div id="gifPanel" hidden></div>
           <div class="box">
@@ -878,10 +898,15 @@ function connect() {
     drawMembers();
   });
   on('message-edited', ({ id, channel: where, text, editedAt }) => {
-    const message = history.get(where)?.list.find((m) => m.id === id);
-    if (!message) return;
-    message.text = text;
-    message.editedAt = editedAt;
+    const cached = history.get(where);
+    if (!cached) return;
+    const message = cached.list.find((m) => m.id === id);
+    if (message) {
+      message.text = text;
+      message.editedAt = editedAt;
+    }
+    // respostas a ela mostram o texto novo
+    for (const m of cached.list) if (m.reply?.id === id) m.reply.text = text.slice(0, 200);
     if (where === current) redrawMessages();
   });
   on('reaction', ({ id, channel: where, reaction, userId, on }) => {
@@ -897,7 +922,9 @@ function connect() {
     const cached = history.get(where);
     if (!cached) return;
     cached.list = cached.list.filter((m) => m.id !== id);
+    for (const m of cached.list) if (m.reply?.id === id) m.reply = { id, deleted: true };
     if (editing?.id === id) editing = null;
+    if (replying?.id === id) cancelReply();
     if (where === current) redrawMessages();
   });
   on('message', (message) => {
@@ -927,7 +954,7 @@ const sameDay = (a, b) => new Date(a).toDateString() === new Date(b).toDateStrin
 const hm = (at) => new Date(at).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
 
 function startsGroup(message, prev) {
-  return !prev || prev.userId !== message.userId || message.at - prev.at > GROUP_MS || !sameDay(prev.at, message.at);
+  return !prev || Boolean(message.reply) || prev.userId !== message.userId || message.at - prev.at > GROUP_MS || !sameDay(prev.at, message.at);
 }
 
 function when(at) {
@@ -942,7 +969,9 @@ function divider(at) {
   return el('div', new Date(at).toLocaleDateString('pt-BR', { day: 'numeric', month: 'long', year: 'numeric' }), 'divider');
 }
 
-const mentionsMe = (message) => message.text.includes(`<@${me.id}>`);
+// Menção com @ ou resposta a uma mensagem sua (resposta a si mesmo não conta)
+const mentionsMe = (message) => message.text.includes(`<@${me.id}>`)
+  || (message.reply?.userId === me.id && message.userId !== me.id);
 
 // Menções ficam guardadas como <@id> e aparecem como @Nome
 function addText(node, text) {
@@ -975,6 +1004,10 @@ function addLinks(node, text) {
 function drawMessage(message, head) {
   const node = el('div', '', head ? 'msg head' : 'msg');
   node.dataset.id = message.id;
+  if (message.reply) {
+    node.classList.add('reply');
+    node.append(replyLine(message.reply));
+  }
   if (head) {
     const meta = el('div', '', 'meta');
     const time = el('time', when(message.at));
@@ -1017,6 +1050,68 @@ function drawMessage(message, head) {
   if (tools) node.append(tools);
   return node;
 }
+
+// Linha acima da resposta: quem escreveu a original e o começo do texto
+function replyLine(reply) {
+  const line = el('div', '', 'reply-to');
+  if (reply.deleted) {
+    line.classList.add('gone');
+    line.append(el('span', 'Mensagem original apagada', 'snip'));
+    return line;
+  }
+  const name = nameOf(reply.userId, reply.name);
+  const snip = el('span', '', 'snip');
+  if (reply.text) snip.textContent = decodeMentions(reply.text).replace(/\s+/g, ' ');
+  else snip.append(icon('fa-image'), 'Imagem');
+  line.append(avatar(name, '', reply.userId), el('b', name), snip);
+  line.title = 'Ir para a mensagem';
+  line.onclick = () => jumpToMessage(reply.id);
+  return line;
+}
+
+// Leva até a mensagem (carrega as mais antigas se precisar) e pisca ela
+async function jumpToMessage(id) {
+  const where = current;
+  const cached = history.get(where);
+  if (!cached) return;
+  let loaded = false;
+  if (!loadingOlder) {
+    loadingOlder = true;
+    while (!cached.complete && cached.list.length && cached.list[0].id > id) {
+      const data = await get(`/messages?channel=${where}&before=${cached.list[0].id}`);
+      if (!data) break;
+      cached.list.unshift(...data.messages);
+      cached.complete = data.complete;
+      loaded = true;
+    }
+    loadingOlder = false;
+  }
+  if (current !== where) return;
+  if (loaded) drawHistory();
+  const node = $(`#messages .msg[data-id="${id}"]`);
+  if (!node) return setStatus('Essa mensagem não existe mais');
+  node.scrollIntoView({ block: 'center', behavior: loaded ? 'auto' : 'smooth' });
+  node.classList.remove('flash');
+  void node.offsetWidth; // reinicia a animação se clicar de novo
+  node.classList.add('flash');
+}
+
+// ---- Responder ----
+let replying = null; // mensagem que está sendo respondida
+function startReply(message) {
+  replying = message;
+  $('#replyName').textContent = nameOf(message.userId, message.name);
+  const box = $('#messages');
+  const fromBottom = box.scrollHeight - box.scrollTop - box.clientHeight;
+  $('#replyBar').hidden = false;
+  box.scrollTop = box.scrollHeight - box.clientHeight - fromBottom; // a barra não cobre as últimas mensagens
+  composer.focus();
+}
+function cancelReply() {
+  replying = null;
+  $('#replyBar').hidden = true;
+}
+$('#cancelReply').onclick = () => { cancelReply(); composer.focus(); };
 
 // ---- Reações ----
 const REACTIONS = {
@@ -1254,6 +1349,7 @@ function messageTools(message) {
     e.stopPropagation();
     openPicker(message.id, e.currentTarget.getBoundingClientRect());
   }));
+  tools.append(toolButton('fa-reply', 'Responder', () => startReply(message)));
   if (message.userId === me.id) tools.append(toolButton('fa-pen', 'Editar', () => startEdit(message.id)));
   if (message.userId === me.id || me.admin) {
     tools.append(toolButton('fa-trash', 'Apagar (Shift apaga sem perguntar)', (e) => removeMessage(message.id, e.shiftKey), 'danger'));
@@ -1748,7 +1844,7 @@ $('#menu').onclick = () => $('#app').classList.add('drawer');
 $('#scrim').onclick = closeDrawer;
 
 async function openRoom(id) {
-  if (id !== current) { leaveScreen(); editing = null; }
+  if (id !== current) { leaveScreen(); editing = null; cancelReply(); }
   current = id;
   const voice = channel(id)?.type === 'voice';
   $('#messages').hidden = voice;
@@ -2337,6 +2433,10 @@ composer.onkeydown = (e) => {
       return;
     }
   }
+  if (e.key === 'Escape' && replying) {
+    e.preventDefault();
+    return cancelReply();
+  }
   if (e.key === 'ArrowUp' && !composer.value) {
     const mine = history.get(current)?.list.filter((m) => m.userId === me.id).at(-1);
     if (mine) { e.preventDefault(); startEdit(mine.id); }
@@ -2362,9 +2462,15 @@ $('#send').onsubmit = async (e) => {
     setStatus(files.length === 1 ? 'Enviando imagem...' : `Enviando ${files.length} imagens...`);
     attachments = await uploadAttachments(files);
   }
-  const sent = attachments && await post('/messages', { channel: current, text: encodeMentions(text), attachments });
+  const answer = replying;
+  const sent = attachments && await post('/messages', {
+    channel: current, text: encodeMentions(text), attachments, ...(answer ? { replyTo: answer.id } : {}),
+  });
   sending = false;
-  if (sent) clearPending();
+  if (sent) {
+    clearPending();
+    if (replying === answer) cancelReply();
+  }
   else if (!composer.value) { composer.value = text; fitComposer(); } // devolve o texto se falhar
 };
 
