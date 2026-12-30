@@ -106,6 +106,7 @@ function addFailure(ip) {
 function send(res, event, data) {
   res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
 }
+const typingAt = new Map(); // "usuário:canal" -> último aviso de digitando
 function broadcast(event, data) {
   for (const res of clients.keys()) send(res, event, data);
 }
@@ -593,6 +594,19 @@ async function handle(req, res) {
     if (message.user_id !== user.id && !user.admin) return reply(res, 403, { error: 'Só dá para apagar as suas mensagens' });
     await db.deleteMessage(message);
     broadcast('message-deleted', { id: Number(message.id), channel: message.channel_id });
+    return reply(res, 200, {});
+  }
+
+  // "Fulano está digitando...": só repassa para todos (no máximo um aviso a cada 2s por pessoa e canal)
+  if (route === 'POST /typing') {
+    const body = await readJson(req);
+    const key = user.id + ':' + body.channel;
+    if (Date.now() - (typingAt.get(key) || 0) < 2000) return reply(res, 200, {});
+    const target = (await db.listChannels()).find((c) => c.id === body.channel && c.type === 'text');
+    if (!target) return reply(res, 400, { error: 'Canal inválido' });
+    typingAt.set(key, Date.now());
+    if (typingAt.size > 500) typingAt.delete(typingAt.keys().next().value);
+    broadcast('typing', { channel: target.id, userId: user.id });
     return reply(res, 200, {});
   }
 

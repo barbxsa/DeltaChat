@@ -297,6 +297,15 @@
   .embed-link { display:inline-block; max-width:100%; }
 
   #send { position:relative; }
+  #typing { position:absolute; left:16px; right:16px; bottom:3px; height:18px; display:flex; align-items:center; gap:6px; overflow:hidden; white-space:nowrap; font-size:12px; color:var(--text); }
+  #typing[hidden] { display:none; }
+  #typing span { overflow:hidden; text-overflow:ellipsis; }
+  #typing b { font-weight:700; color:var(--bright); }
+  .typing-dots { flex:none; display:inline-flex; gap:3px; padding-left:4px; }
+  .typing-dots span { width:5px; height:5px; border-radius:50%; background:var(--bright); animation:typing 1.4s infinite both; }
+  .typing-dots span:nth-child(2) { animation-delay:.2s; }
+  .typing-dots span:nth-child(3) { animation-delay:.4s; }
+  @keyframes typing { 0%, 80%, 100% { opacity:.3; transform:none; } 40% { opacity:1; transform:translateY(-2px); } }
   #suggest { position:absolute; left:16px; right:16px; bottom:calc(100% + 4px); padding:8px; border-radius:8px; background:var(--side); box-shadow:0 4px 16px rgba(0,0,0,.4); z-index:5; }
   #suggest h4 { margin:0 8px 6px; font-size:12px; font-weight:600; text-transform:uppercase; color:var(--muted); }
   #suggest button { width:100%; display:flex; align-items:center; gap:10px; padding:6px 8px; border-radius:4px; color:var(--text); text-align:left; }
@@ -480,6 +489,7 @@
             <button type="button" id="gifButton" class="icon-btn gif-btn" title="Enviar GIF" aria-label="Enviar GIF">GIF</button>
             <button class="icon-btn" title="Enviar" aria-label="Enviar"><i class="fa-solid fa-paper-plane"></i></button>
           </div>
+          <div id="typing" hidden aria-live="polite"></div>
         </form>
       </section>
       <aside id="members" aria-label="Membros"></aside>
@@ -927,7 +937,14 @@ function connect() {
     if (replying?.id === id) cancelReply();
     if (where === current) redrawMessages();
   });
+  on('typing', ({ channel: where, userId }) => {
+    if (userId === me.id) return;
+    if (!typing.has(where)) typing.set(where, new Map());
+    typing.get(where).set(userId, Date.now() + TYPING_MS);
+    if (where === current) drawTyping();
+  });
   on('message', (message) => {
+    stopTyping(message.channel, message.userId);
     const cached = history.get(message.channel);
     if (cached?.list.some((m) => m.id === message.id)) return; // já estava na tela
     cached?.list.push(message);
@@ -1846,6 +1863,7 @@ $('#scrim').onclick = closeDrawer;
 async function openRoom(id) {
   if (id !== current) { leaveScreen(); editing = null; cancelReply(); }
   current = id;
+  drawTyping();
   const voice = channel(id)?.type === 'voice';
   $('#messages').hidden = voice;
   $('#send').hidden = voice;
@@ -2365,7 +2383,62 @@ function fitComposer() {
   composer.style.height = 'auto';
   composer.style.height = composer.scrollHeight + 'px';
 }
-composer.oninput = () => { fitComposer(); suggest(); };
+composer.oninput = () => { fitComposer(); suggest(); notifyTyping(); };
+
+// ---- "Fulano está digitando..." ----
+const TYPING_MS = 6000;  // quanto tempo o aviso fica sem um novo sinal
+const typing = new Map(); // canal -> Map(userId -> até quando mostrar)
+let typingSentAt = 0, typingSentTo = 0;
+
+// Avisa os outros no máximo a cada 3s enquanto a pessoa digita
+function notifyTyping() {
+  if (!composer.value.trim() || channel(current)?.type !== 'text') return;
+  if (typingSentTo === current && Date.now() - typingSentAt < 3000) return;
+  typingSentAt = Date.now();
+  typingSentTo = current;
+  fetch('/typing', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ channel: current }) }).catch(() => {});
+}
+
+function typingNames() {
+  const now = Date.now();
+  return [...(typing.get(current) || [])].filter(([, until]) => until > now).map(([id]) => nameOf(id, users.get(id) || 'Alguém'));
+}
+
+function drawTyping() {
+  const box = $('#typing');
+  const names = channel(current)?.type === 'text' ? typingNames() : [];
+  box.hidden = !names.length;
+  if (!names.length) return box.replaceChildren();
+  const label = el('span');
+  if (names.length > 3) label.append('Várias pessoas estão digitando...');
+  else {
+    names.forEach((name, i) => {
+      if (i) label.append(i === names.length - 1 ? ' e ' : ', ');
+      label.append(el('b', name));
+    });
+    label.append(names.length === 1 ? ' está digitando...' : ' estão digitando...');
+  }
+  const dots = el('span', '', 'typing-dots');
+  dots.append(el('span'), el('span'), el('span'));
+  box.replaceChildren(dots, label);
+}
+
+function stopTyping(where, userId) {
+  if (typing.get(where)?.delete(userId) && where === current) drawTyping();
+}
+
+// Tira quem parou de digitar
+setInterval(() => {
+  const now = Date.now();
+  let changed = false;
+  for (const [where, people] of typing) {
+    for (const [id, until] of people) {
+      if (until <= now) { people.delete(id); changed ||= where === current; }
+    }
+    if (!people.size) typing.delete(where);
+  }
+  if (changed) drawTyping();
+}, 1000);
 composer.onclick = suggest;
 composer.onblur = () => setTimeout(() => { $('#suggest').hidden = true; }, 150);
 
@@ -2468,6 +2541,7 @@ $('#send').onsubmit = async (e) => {
   });
   sending = false;
   if (sent) {
+    typingSentAt = 0; // a próxima mensagem avisa de novo na hora
     clearPending();
     if (replying === answer) cancelReply();
   }
