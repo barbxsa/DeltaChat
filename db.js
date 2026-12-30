@@ -241,6 +241,25 @@ async function createChannel(name, type) {
   return { id: result.insertId, name, type, category: null, position: next };
 }
 
+const renameChannel = (id, name) => query('UPDATE channels SET name = ? WHERE id = ?', [name, id]);
+
+// Nova ordem dos canais: a posição de cada um é o lugar dele na lista
+async function reorderChannels(ids) {
+  const conn = await pool.getConnection();
+  try {
+    await conn.beginTransaction();
+    for (const [position, id] of ids.entries()) {
+      await conn.query('UPDATE channels SET position = ? WHERE id = ?', [position, id]);
+    }
+    await conn.commit();
+  } catch (error) {
+    await conn.rollback();
+    throw error;
+  } finally {
+    conn.release();
+  }
+}
+
 const listUsers = async () => (await query(`SELECT ${USER_FIELDS} FROM users u ORDER BY u.name`)).map(toUser);
 // Ids das imagens guardadas nas mensagens (para apagar junto com elas)
 function attachmentIds(rows) {
@@ -359,7 +378,7 @@ async function deleteMessage(message) {
 }
 
 module.exports = {
-  connect, createUser, getUser, updateProfile, updateStatus, setUserImage, getMedia, deleteChannel,
+  connect, createUser, getUser, updateProfile, updateStatus, setUserImage, getMedia, deleteChannel, renameChannel, reorderChannels,
   findUserByName, createSession, findSessionUser, deleteSession,
   deleteExpiredSessions, listChannels, createChannel, listUsers, countChannels, listMessages, createMessage, getMessage, editMessage, deleteMessage, saveAttachment, ownedMedia, setReaction, countReactionKinds,
 };

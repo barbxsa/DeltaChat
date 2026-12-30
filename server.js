@@ -285,6 +285,13 @@ async function searchGifs(term, pos) {
   return data;
 }
 
+// Canal de texto vira "nome-assim"; canal de voz aceita espaços e maiúsculas
+function channelName(type, raw) {
+  return type === 'text'
+    ? clean(raw, 24).toLowerCase().replace(/\s+/g, '-').replace(/[^\p{L}\p{N}-]/gu, '')
+    : clean(raw, 24).replace(/\s+/g, ' ').replace(/[^\p{L}\p{N} ._-]/gu, '').trim();
+}
+
 function validName(name) {
   return /^[\p{L}\p{N}_. -]{2,24}$/u.test(name);
 }
@@ -458,6 +465,43 @@ async function handle(req, res) {
     return reply(res, 200, {});
   }
 
+  // Só admin: renomear canal
+  if (route === 'POST /channels/rename') {
+    if (!user.admin) return reply(res, 403, { error: 'Só admin pode renomear canais' });
+    const body = await readJson(req);
+    const channels = await db.listChannels();
+    const target = channels.find((c) => c.id === body.id);
+    if (!target) return reply(res, 404, { error: 'Canal não encontrado' });
+    const name = channelName(target.type, body.name);
+    if (!name) return reply(res, 400, { error: 'Nome de canal inválido' });
+    if (name === target.name) return reply(res, 200, target);
+    if (channels.some((c) => c.id !== target.id && c.name.toLowerCase() === name.toLowerCase())) {
+      return reply(res, 409, { error: 'Já existe um canal com esse nome' });
+    }
+    try {
+      await db.renameChannel(target.id, name);
+    } catch (error) {
+      if (error.code === 'ER_DUP_ENTRY') return reply(res, 409, { error: 'Já existe um canal com esse nome' });
+      throw error;
+    }
+    broadcast('channel-updated', { id: target.id, name });
+    return reply(res, 200, { ...target, name });
+  }
+
+  // Só admin: mudar a ordem dos canais. ids = todos os canais, na ordem nova
+  if (route === 'POST /channels/order') {
+    if (!user.admin) return reply(res, 403, { error: 'Só admin pode mudar a ordem dos canais' });
+    const body = await readJson(req);
+    const ids = Array.isArray(body.ids) ? body.ids : [];
+    const known = new Set((await db.listChannels()).map((c) => c.id));
+    if (ids.length !== known.size || new Set(ids).size !== ids.length || !ids.every((id) => known.has(id))) {
+      return reply(res, 409, { error: 'A lista de canais mudou. Tente de novo.' });
+    }
+    await db.reorderChannels(ids);
+    broadcast('channels-order', { ids });
+    return reply(res, 200, {});
+  }
+
   if (route === 'GET /gifs') {
     if (!process.env.KLIPY_API_KEY) return reply(res, 503, { error: 'A busca de GIFs ainda não foi configurada (falta KLIPY_API_KEY no servidor)' });
     try {
@@ -548,10 +592,7 @@ async function handle(req, res) {
   if (route === 'POST /channels') {
     const body = await readJson(req);
     const type = body.type === 'voice' ? 'voice' : 'text';
-    // Canal de texto vira "nome-assim"; canal de voz aceita espaços e maiúsculas
-    const name = type === 'text'
-      ? clean(body.name, 24).toLowerCase().replace(/\s+/g, '-').replace(/[^\p{L}\p{N}-]/gu, '')
-      : clean(body.name, 24).replace(/\s+/g, ' ').replace(/[^\p{L}\p{N} ._-]/gu, '').trim();
+    const name = channelName(type, body.name);
     if (!name) return reply(res, 400, { error: 'Nome de canal inválido' });
     const existing = (await db.listChannels()).find((c) => c.name.toLowerCase() === name.toLowerCase());
     if (existing?.type === type) return reply(res, 200, existing);

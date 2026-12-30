@@ -33,7 +33,7 @@ Para rodar no seu computador usando o MySQL da Hostinger, libere o seu IP em "My
 
 ## Admin
 
-Admin pode excluir canais (as mensagens vão junto). Para tornar alguém admin, rode no phpMyAdmin:
+Admin pode renomear, reordenar e excluir canais (as mensagens vão junto ao excluir). Passe o mouse no canal para ver o lápis (editar) e a lixeira; na janela de edição as setas mudam a posição, e no computador dá para arrastar o canal na lista. Para tornar alguém admin, rode no phpMyAdmin:
 
 ```sql
 UPDATE users SET is_admin = 1 WHERE name = 'Seu Nome';

@@ -290,10 +290,22 @@
   #userPanel .who:hover { background:var(--hover); }
 
   .channel-row { position:relative; }
-  .channel-row .trash { position:absolute; right:6px; top:50%; transform:translateY(-50%); width:24px; height:24px; display:none; place-items:center; border-radius:4px; color:var(--muted); font-size:13px; }
-  .channel-row:hover .trash { display:grid; }
-  .channel-row .trash:hover { color:var(--red); }
-  .channel-row:hover .badge { display:none; }
+  .channel-tools { position:absolute; right:4px; top:50%; transform:translateY(-50%); display:none; gap:2px; }
+  .channel-row:hover .channel-tools, .channel-row:focus-within .channel-tools { display:flex; }
+  .channel-tools button { width:24px; height:24px; display:grid; place-items:center; border-radius:4px; color:var(--muted); font-size:13px; }
+  .channel-tools button:hover { color:var(--bright); }
+  .channel-tools .trash:hover { color:var(--red); }
+  .channel-row:hover .badge, .channel-row:focus-within .badge { display:none; }
+  .channel-row:hover .channel span, .channel-row:focus-within .channel span { padding-right:44px; }
+  .channel-row.dragging { opacity:.4; }
+  .channel-row.drop-before::before, .channel-row.drop-after::after { content:""; position:absolute; left:4px; right:4px; height:2px; border-radius:1px; background:var(--accent); z-index:1; }
+  .channel-row.drop-before::before { top:-2px; }
+  .channel-row.drop-after::after { bottom:-2px; }
+  .move-row { display:flex; align-items:center; gap:8px; margin-top:16px; color:var(--muted); font-size:14px; }
+  .move-row span { flex:1; }
+  .move-row button { width:32px; height:32px; display:grid; place-items:center; border-radius:4px; background:var(--hover); color:var(--bright); }
+  .move-row button:hover:not(:disabled) { background:var(--active); }
+  .move-row button:disabled { opacity:.35; cursor:default; }
 
   /* Cartão de perfil (popup e pré-visualização) */
   .profile-card { width:300px; border-radius:8px; overflow:hidden; background:#111214; color:var(--text); box-shadow:0 8px 24px rgba(0,0,0,.5);
@@ -531,14 +543,20 @@
 <dialog id="channelDialog">
   <form method="dialog" id="channelForm">
     <div class="body">
-      <h2>Criar canal</h2>
+      <h2 id="channelHeading">Criar canal</h2>
       <p id="channelWhere">Em Canais de texto</p>
       <label class="label" for="channelName">Nome do canal</label>
       <div class="prefix"><i id="channelIcon" class="fa-solid fa-hashtag"></i><input class="field" id="channelName" maxlength="24" placeholder="novo-canal" autocomplete="off" required></div>
+      <div class="move-row" id="channelMove" hidden>
+        <span id="channelPlace">Posição</span>
+        <button type="button" id="channelUp" title="Mover para cima" aria-label="Mover para cima"><i class="fa-solid fa-arrow-up"></i></button>
+        <button type="button" id="channelDown" title="Mover para baixo" aria-label="Mover para baixo"><i class="fa-solid fa-arrow-down"></i></button>
+      </div>
+      <p id="channelError" class="error" role="alert" style="margin-top:12px"></p>
     </div>
     <footer>
       <button type="button" class="btn ghost" id="cancelChannel">Cancelar</button>
-      <button class="btn">Criar canal</button>
+      <button class="btn" id="channelSubmit">Criar canal</button>
     </footer>
   </form>
 </dialog>
@@ -810,6 +828,23 @@ function connect() {
     if (user.id === me.id) { me = { ...user, status: me.status }; profiles.set(me.id, me); drawMe(); }
     redrawPeople();
   });
+  on('channel-updated', ({ id, name }) => {
+    const target = channel(id);
+    if (!target) return;
+    target.name = name;
+    drawChannels();
+    if (editingChannel?.id === id) drawChannelPlace();
+    if (current !== id) return;
+    $('#title').textContent = name;
+    if (target.type === 'voice') return drawVoiceView();
+    $('#composer').placeholder = 'Conversar em #' + name;
+    $('#messages .welcome')?.replaceWith(welcome(name));
+  });
+  on('channels-order', ({ ids }) => {
+    applyOrder(ids);
+    drawChannels();
+    if (editingChannel) drawChannelPlace();
+  });
   on('channel-deleted', ({ id }) => {
     const gone = channel(id);
     channels = channels.filter((c) => c.id !== id);
@@ -820,6 +855,7 @@ function connect() {
       leaveVoice();
       setStatus('O canal de voz "' + gone?.name + '" foi excluído');
     }
+    if (editingChannel?.id === id) $('#channelDialog').close();
     if (current === id) openRoom(channels.find((c) => c.type === 'text')?.id || 0);
     else drawChannels();
     drawTitle();
@@ -1400,13 +1436,84 @@ function channelButton(c) {
   };
   if (!me?.admin) return button;
   const row = el('div', '', 'channel-row');
+  const tools = el('div', '', 'channel-tools');
+  const edit = el('button', '', 'edit');
+  edit.title = 'Editar canal';
+  edit.setAttribute('aria-label', 'Editar canal ' + c.name);
+  edit.append(icon('fa-pen'));
+  edit.onclick = () => openChannelDialog(c.type, c);
   const trash = el('button', '', 'trash');
   trash.title = 'Excluir canal';
   trash.setAttribute('aria-label', 'Excluir canal ' + c.name);
   trash.append(icon('fa-trash'));
   trash.onclick = () => deleteChannel(c);
-  row.append(button, trash);
+  tools.append(edit, trash);
+  row.append(button, tools);
+  dragChannel(row, c);
   return row;
+}
+
+// ---- Admin: arrastar canais para mudar a ordem (só dentro da mesma categoria) ----
+let draggingChannel = 0;
+function clearDropMarks() {
+  document.querySelectorAll('.drop-before, .drop-after').forEach((n) => n.classList.remove('drop-before', 'drop-after'));
+}
+function dragChannel(row, c) {
+  row.draggable = true;
+  row.ondragstart = (e) => {
+    draggingChannel = c.id;
+    e.dataTransfer.effectAllowed = 'move';
+    e.dataTransfer.setData('text/plain', c.name);
+    row.classList.add('dragging');
+  };
+  row.ondragend = () => {
+    draggingChannel = 0;
+    row.classList.remove('dragging');
+    clearDropMarks();
+  };
+  row.ondragover = (e) => {
+    const from = channel(draggingChannel);
+    if (!from || from.type !== c.type || from.id === c.id) return;
+    e.preventDefault();
+    const box = row.getBoundingClientRect();
+    const after = e.clientY > box.top + box.height / 2;
+    clearDropMarks();
+    row.classList.add(after ? 'drop-after' : 'drop-before');
+  };
+  row.ondragleave = (e) => {
+    if (!row.contains(e.relatedTarget)) row.classList.remove('drop-before', 'drop-after');
+  };
+  row.ondrop = (e) => {
+    e.preventDefault();
+    const after = row.classList.contains('drop-after');
+    clearDropMarks();
+    if (draggingChannel && draggingChannel !== c.id) moveChannel(draggingChannel, c.id, after);
+  };
+}
+
+// Põe o canal fromId antes (ou depois) do canal toId e salva a ordem nova
+function moveChannel(fromId, toId, after) {
+  const ids = channels.map((c) => c.id).filter((id) => id !== fromId);
+  ids.splice(ids.indexOf(toId) + (after ? 1 : 0), 0, fromId);
+  return saveOrder(ids);
+}
+function applyOrder(ids) {
+  const place = new Map(ids.map((id, i) => [id, i]));
+  channels = [...channels].sort((a, b) => (place.get(a.id) ?? Infinity) - (place.get(b.id) ?? Infinity));
+}
+async function saveOrder(ids) {
+  const before = channels;
+  applyOrder(ids);
+  drawChannels();
+  if (await post('/channels/order', { ids })) return true;
+  channels = before; // não deu: volta como estava
+  drawChannels();
+  return false;
+}
+// Vizinho de cima (-1) ou de baixo (1) na mesma categoria
+function neighbor(c, step) {
+  const same = channels.filter((x) => x.type === c.type);
+  return same[same.findIndex((x) => x.id === c.id) + step];
 }
 
 async function deleteChannel(c) {
@@ -2363,16 +2470,42 @@ function openLightbox(src) {
 $('#lightbox').onclick = (e) => { if (e.target.tagName !== 'A') $('#lightbox').hidden = true; };
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') $('#lightbox').hidden = true; });
 
-// ---- Criar canal ----
+// ---- Criar canal (ou editar, se for admin) ----
 let newType = 'text';
-function openChannelDialog(type) {
+let editingChannel = null; // canal aberto para edição; null = criando
+function openChannelDialog(type, target = null) {
   newType = type;
+  editingChannel = target;
+  $('#channelHeading').textContent = target ? 'Editar canal' : 'Criar canal';
+  $('#channelSubmit').textContent = target ? 'Salvar' : 'Criar canal';
   $('#channelWhere').textContent = type === 'voice' ? 'Em Canais de voz' : 'Em Canais de texto';
   $('#channelIcon').className = 'fa-solid ' + (type === 'voice' ? 'fa-volume-high' : 'fa-hashtag');
   $('#channelName').placeholder = type === 'voice' ? 'Nova call' : 'novo-canal';
-  $('#channelName').value = '';
+  $('#channelName').value = target ? target.name : '';
+  $('#channelMove').hidden = !target;
+  $('#channelError').textContent = '';
+  if (target) drawChannelPlace();
   $('#channelDialog').showModal();
 }
+function drawChannelPlace() {
+  const same = channels.filter((x) => x.type === editingChannel.type);
+  const at = same.findIndex((x) => x.id === editingChannel.id);
+  $('#channelPlace').textContent = `Posição ${at + 1} de ${same.length}`;
+  $('#channelUp').disabled = !neighbor(editingChannel, -1);
+  $('#channelDown').disabled = !neighbor(editingChannel, 1);
+}
+async function stepChannel(step) {
+  const other = editingChannel && neighbor(editingChannel, step);
+  if (!other) return;
+  $('#channelUp').disabled = $('#channelDown').disabled = true;
+  const moved = await moveChannel(editingChannel.id, other.id, step > 0);
+  if (!editingChannel) return;
+  drawChannelPlace();
+  $('#channelError').textContent = moved ? '' : $('#status').textContent.replace('Não enviado: ', '');
+}
+$('#channelUp').onclick = () => stepChannel(-1);
+$('#channelDown').onclick = () => stepChannel(1);
+$('#channelDialog').addEventListener('close', () => { editingChannel = null; });
 $('#newChannel').onclick = () => openChannelDialog('text');
 $('#newVoice').onclick = () => openChannelDialog('voice');
 $('#cancelChannel').onclick = () => $('#channelDialog').close();
@@ -2383,8 +2516,17 @@ $('#channelForm').onsubmit = async (e) => {
   e.preventDefault();
   const name = $('#channelName').value.trim();
   if (!name) return;
+  $('#channelError').textContent = '';
+  // o aviso de erro fica embaixo, atrás da janela: repete ele aqui dentro
+  const failed = () => { $('#channelError').textContent = $('#status').textContent.replace('Não enviado: ', ''); };
+  if (editingChannel) {
+    const saved = await post('/channels/rename', { id: editingChannel.id, name });
+    if (saved) $('#channelDialog').close();
+    else failed();
+    return;
+  }
   const created = await post('/channels', { name, type: newType });
-  if (!created) return;
+  if (!created) return failed();
   $('#channelDialog').close();
   if (!channel(created.id)) channels.push(created);
   openRoom(created.id);
