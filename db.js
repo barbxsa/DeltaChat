@@ -45,13 +45,42 @@ const TABLES = [
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
 ];
 
+// Lê mysql://usuario:senha@host:porta/banco (a Hostinger cria a variável DATABASE_URL assim).
+// Feito à mão para aceitar senha com #, $ ou ^ mesmo que não venha codificada.
+function parseDatabaseUrl(url) {
+  const rest = url.replace(/^mysql:\/\//i, '');
+  const at = rest.lastIndexOf('@');
+  if (at < 0) return {};
+  const credentials = rest.slice(0, at);
+  const [address, ...path] = rest.slice(at + 1).split('/');
+  const colon = credentials.indexOf(':');
+  const decode = (text) => { try { return decodeURIComponent(text); } catch { return text; } };
+  const [host, port] = address.split(':');
+  return {
+    host: decode(host),
+    port: port && Number(port),
+    user: decode(colon < 0 ? credentials : credentials.slice(0, colon)),
+    password: colon < 0 ? '' : decode(credentials.slice(colon + 1)),
+    database: decode(path.join('/').split('?')[0]),
+  };
+}
+
+// As variáveis DB_* têm prioridade; sem elas, usa DATABASE_URL
+function settings() {
+  const url = process.env.DATABASE_URL ? parseDatabaseUrl(process.env.DATABASE_URL) : {};
+  const env = process.env;
+  return {
+    host: env.DB_HOST || url.host || 'localhost',
+    port: Number(env.DB_PORT) || url.port || 3306,
+    user: env.DB_USER || url.user,
+    password: env.DB_PASSWORD || url.password,
+    database: env.DB_NAME || url.database,
+  };
+}
+
 async function connect() {
   pool = mysql.createPool({
-    host: process.env.DB_HOST || 'localhost',
-    port: Number(process.env.DB_PORT) || 3306,
-    user: process.env.DB_USER,
-    password: process.env.DB_PASSWORD,
-    database: process.env.DB_NAME,
+    ...settings(),
     connectionLimit: 5,
     timezone: 'Z', // datas sempre em UTC
     charset: 'utf8mb4',

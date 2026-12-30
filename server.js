@@ -296,7 +296,7 @@ db.connect()
     server.listen(PORT, () => console.log(`DeltaChat rodando em http://localhost:${PORT}`));
   })
   .catch((error) => {
-    console.error('Não consegui conectar ao MySQL. Confira DB_HOST, DB_USER, DB_PASSWORD e DB_NAME.');
+    console.error('Não consegui conectar ao MySQL. Confira DATABASE_URL ou DB_HOST, DB_USER, DB_PASSWORD e DB_NAME.');
     console.error(error.message);
     process.exit(1);
   });
