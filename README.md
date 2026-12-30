@@ -40,7 +40,7 @@ Tabelas: `users`, `sessions`, `channels`, `messages`.
 
 - `server.js`: servidor Node. Envia as novidades por SSE e recebe ações por POST.
 - `db.js`: conexão com o MySQL, criação das tabelas e consultas.
-- `index.html`: a interface inteira.
+- `index.html`: a interface inteira, no visual do Discord. Os ícones vêm do Font Awesome, carregado de um CDN.
 - O login cria uma sessão de 30 dias, guardada num cookie `HttpOnly`.
 - A tela vai direto entre os navegadores por WebRTC. O servidor só faz a apresentação entre eles.
 

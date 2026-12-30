@@ -4,117 +4,315 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>DeltaChat</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='10' fill='%235865f2'/%3E%3Cpath d='M16 7 25 24H7Z' fill='none' stroke='white' stroke-width='3' stroke-linejoin='round'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.7.2/css/all.min.css" crossorigin="anonymous" referrerpolicy="no-referrer">
 <style>
-  :root { --bg:#16201f; --side:#101817; --line:#2a3836; --text:#e6eeec; --muted:#93a5a1; --accent:#4fc3a1; }
+  :root {
+    --rail:#1e1f22; --side:#2b2d31; --main:#313338; --input:#383a40; --hover:#35373c; --active:#404249;
+    --line:#3f4147; --text:#dbdee1; --bright:#f2f3f5; --muted:#949ba4; --faint:#80848e;
+    --accent:#5865f2; --accent-hover:#4752c4; --green:#23a55a; --red:#f23f43; --link:#00a8fc;
+  }
   * { box-sizing:border-box; }
   [hidden] { display:none !important; }
-  body { margin:0; height:100dvh; background:var(--bg); color:var(--text); font:16px/1.45 system-ui,sans-serif; }
-  button,input { font:inherit; color:inherit; }
-  button { cursor:pointer; border:0; border-radius:8px; background:none; }
-  input { width:100%; min-width:0; padding:10px 12px; background:var(--side); border:1px solid var(--line); border-radius:8px; }
+  html, body { height:100%; }
+  body { margin:0; height:100dvh; overflow:hidden; background:var(--main); color:var(--text);
+    font:16px/1.375 "gg sans","Noto Sans","Segoe UI",system-ui,-apple-system,Helvetica,Arial,sans-serif; }
+  button, input, textarea { font:inherit; color:inherit; }
+  button { cursor:pointer; border:0; background:none; padding:0; }
   :focus-visible { outline:2px solid var(--accent); outline-offset:1px; }
-  .link { padding:0; color:var(--accent); text-decoration:underline; }
-  .error { margin:0; color:#ff8a80; font-size:14px; }
-  .primary { padding:10px 16px; background:var(--accent); color:#0c1513; font-weight:600; }
+  ::-webkit-scrollbar { width:8px; height:8px; }
+  ::-webkit-scrollbar-thumb { background:#1a1b1e; border-radius:4px; }
+  ::-webkit-scrollbar-track { background:transparent; }
 
-  #login { height:100%; display:grid; place-content:center; padding:20px; }
-  #login form { width:min(320px,88vw); display:grid; gap:12px; }
-  h1 { margin:0; font-size:24px; }
+  .btn { padding:10px 16px; border-radius:4px; background:var(--accent); color:#fff; font-weight:500; font-size:14px; transition:background .15s; }
+  .btn:hover { background:var(--accent-hover); }
+  .btn.ghost { background:none; color:var(--bright); }
+  .btn.ghost:hover { text-decoration:underline; }
+  .icon-btn { width:32px; height:32px; display:grid; place-items:center; border-radius:4px; color:var(--muted); font-size:18px; }
+  .icon-btn:hover { color:var(--text); background:var(--hover); }
+  .icon-btn.on { color:var(--bright); }
+  .label { display:block; margin-bottom:8px; font-size:12px; font-weight:700; letter-spacing:.02em; text-transform:uppercase; color:#b5bac1; }
+  .field { width:100%; padding:10px; border:0; border-radius:4px; background:var(--rail); color:var(--text); }
 
-  #app { height:100%; display:grid; grid-template:minmax(0,1fr) / 220px minmax(0,1fr); }
-  aside { background:var(--side); border-right:1px solid var(--line); padding:16px 12px; overflow:auto; }
-  h2 { margin:0 0 8px; font-size:13px; font-weight:600; color:var(--muted); }
-  #rooms { display:grid; gap:2px; margin-bottom:10px; }
-  #rooms button { text-align:left; padding:7px 10px; color:var(--muted); overflow-wrap:anywhere; }
-  #rooms button:hover, #rooms .active { background:var(--line); color:var(--text); }
-  #rooms .unread { color:var(--text); font-weight:700; }
-  #people { list-style:none; margin:0 0 24px; padding:0 10px; overflow-wrap:anywhere; }
-  #me { display:flex; align-items:center; justify-content:space-between; gap:8px; padding-top:12px; border-top:1px solid var(--line); overflow-wrap:anywhere; }
-  #logout { padding:6px 10px; color:var(--muted); border:1px solid var(--line); }
-  #logout:hover { color:var(--text); background:var(--line); }
-  #newRoom { margin-bottom:24px; }
+  /* ---------- Login ---------- */
+  #login { height:100%; display:grid; place-items:center; padding:20px;
+    background:radial-gradient(circle at 20% 20%, #5865f2 0, transparent 45%), radial-gradient(circle at 80% 80%, #3c45a5 0, transparent 50%), #1e1f22; }
+  #login form { width:min(480px,100%); padding:32px; border-radius:8px; background:var(--main); box-shadow:0 2px 10px rgba(0,0,0,.3); display:grid; gap:20px; }
+  #login .brand { display:flex; align-items:center; justify-content:center; gap:10px; color:var(--bright); font-weight:800; font-size:20px; }
+  #login .brand i { color:var(--accent); }
+  #login h1 { margin:0; text-align:center; color:var(--bright); font-size:24px; font-weight:600; }
+  #login .sub { margin:-14px 0 0; text-align:center; color:#b5bac1; }
+  #loginButton { width:100%; padding:12px; font-size:16px; }
+  #login .switch { margin:-10px 0 0; font-size:14px; color:var(--muted); }
+  .link { color:var(--link); font-size:14px; }
+  .link:hover { text-decoration:underline; }
+  .error { margin:0; color:#fa777c; font-size:14px; }
+  .error:empty { display:none; }
 
-  main { display:flex; flex-direction:column; min-width:0; min-height:0; }
-  header { align-items:center; padding:10px 20px; border-bottom:1px solid var(--line); display:flex; justify-content:space-between; gap:12px; }
-  #share { padding:7px 14px; border:1px solid var(--line); white-space:nowrap; }
-  #share:hover { background:var(--line); }
-  #status { flex:1; text-align:right; color:var(--muted); font-size:14px; }
-  #screen { border-bottom:1px solid var(--line); padding:10px 20px; }
-  #screenBar { display:flex; align-items:center; justify-content:space-between; gap:12px; }
-  #screen video { display:block; width:100%; max-height:max(140px, calc(100dvh - 350px)); margin-top:10px; background:#000; border-radius:8px; }
-  #messages { flex:1; min-height:120px; overflow:auto; padding:20px; }
-  .msg { margin-bottom:14px; }
-  .msg strong { color:var(--accent); }
-  .msg time { color:var(--muted); font-size:12px; margin-left:8px; }
-  .msg div { white-space:pre-wrap; overflow-wrap:anywhere; }
-  .empty { color:var(--muted); }
-  #send { display:flex; gap:8px; padding:12px 20px 20px; }
+  /* ---------- Estrutura ---------- */
+  #app { height:100%; display:flex; }
+  #rail { flex:0 0 72px; background:var(--rail); padding:12px 0; display:flex; flex-direction:column; align-items:center; gap:8px; }
+  .server { position:relative; width:48px; height:48px; display:grid; place-items:center; border-radius:16px; background:var(--accent); color:#fff; font-size:22px; }
+  .server::before { content:""; position:absolute; left:-12px; width:4px; height:40px; border-radius:0 4px 4px 0; background:var(--bright); }
+  .rail-line { width:32px; height:2px; border-radius:1px; background:var(--line); }
 
-  @media (max-width:640px) {
-    #app { grid-template:auto minmax(0,1fr) / minmax(0,1fr); }
-    aside { border-right:0; border-bottom:1px solid var(--line); padding:10px; }
-    aside h2, #people, #me { display:none; }
-    #rooms { display:flex; overflow:auto; }
-    #rooms button { white-space:nowrap; }
-    #newRoom { margin:0; }
+  #sidebar { flex:0 0 240px; background:var(--side); display:flex; flex-direction:column; min-height:0; }
+  #serverName { height:48px; flex:none; display:flex; align-items:center; padding:0 16px; color:var(--bright); font-weight:600; box-shadow:0 1px 0 rgba(0,0,0,.25), 0 1.5px 0 rgba(0,0,0,.05); }
+  #channels { flex:1; overflow-y:auto; padding:8px 8px 16px; }
+  .category { display:flex; align-items:center; justify-content:space-between; padding:16px 2px 4px 0; }
+  .category button.title { display:flex; align-items:center; gap:4px; font-size:12px; font-weight:600; letter-spacing:.02em; text-transform:uppercase; color:var(--muted); }
+  .category button.title:hover, .category .add:hover { color:var(--text); }
+  .category .title i { font-size:9px; width:12px; transition:transform .15s; }
+  .category.closed .title i { transform:rotate(-90deg); }
+  .category .add { color:var(--muted); font-size:14px; padding:0 4px; }
+  .channel { position:relative; width:100%; display:flex; align-items:center; gap:6px; margin:1px 0; padding:6px 8px; border-radius:4px; color:var(--faint); text-align:left; font-weight:500; }
+  .channel i { width:20px; text-align:center; font-size:16px; color:var(--faint); }
+  .channel span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .channel:hover { background:var(--hover); color:var(--text); }
+  .channel.active { background:var(--active); color:var(--bright); }
+  .channel.unread { color:var(--bright); font-weight:600; }
+  .channel.unread::before { content:""; position:absolute; left:-8px; width:4px; height:8px; border-radius:0 4px 4px 0; background:var(--bright); }
+
+  #userPanel { flex:none; height:52px; display:flex; align-items:center; gap:8px; padding:0 8px; background:#232428; }
+  #userPanel .who { flex:1; min-width:0; line-height:1.2; }
+  #userPanel .who strong { display:block; font-size:14px; color:var(--bright); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  #userPanel .who small { font-size:12px; color:var(--muted); }
+
+  .avatar { position:relative; flex:none; width:32px; height:32px; border-radius:50%; display:grid; place-items:center; color:#fff; font-weight:600; font-size:13px; user-select:none; }
+  .avatar.dot::after { content:""; position:absolute; right:-2px; bottom:-2px; width:10px; height:10px; border-radius:50%; background:var(--green); border:3px solid var(--side); }
+  #userPanel .avatar.dot::after { border-color:#232428; }
+
+  main { flex:1; min-width:0; display:flex; flex-direction:column; background:var(--main); }
+  header { height:48px; flex:none; display:flex; align-items:center; gap:8px; padding:0 8px 0 16px; box-shadow:0 1px 0 rgba(0,0,0,.2), 0 1.5px 0 rgba(0,0,0,.05); z-index:1; }
+  header .name { flex:1; min-width:0; display:flex; align-items:center; gap:8px; color:var(--bright); font-weight:600; }
+  header .name i { color:var(--faint); font-size:20px; }
+  header .name span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  #menu { display:none; }
+  #share.live { color:var(--green); }
+
+  #content { flex:1; min-height:0; display:flex; }
+  #chat { flex:1; min-width:0; display:flex; flex-direction:column; }
+
+  #screen { margin:16px 16px 0; padding:12px; border-radius:8px; background:var(--side); }
+  #screenBar { display:flex; align-items:center; gap:12px; }
+  #screenBar i { color:var(--green); font-size:18px; }
+  #screenText { flex:1; font-weight:500; color:var(--bright); }
+  #screen video { display:block; width:100%; max-height:max(160px, calc(100dvh - 360px)); margin-top:12px; background:#000; border-radius:6px; }
+
+  #messages { flex:1; min-height:0; overflow-y:auto; padding:16px 0 24px; }
+  .welcome { padding:16px 16px 8px; }
+  .welcome .big { width:68px; height:68px; border-radius:50%; display:grid; place-items:center; background:#41434a; color:var(--bright); font-size:36px; }
+  .welcome h2 { margin:8px 0; color:var(--bright); font-size:32px; font-weight:700; line-height:1.25; overflow-wrap:anywhere; }
+  .welcome p { margin:0; color:#b5bac1; }
+  .loading { padding:16px; color:var(--muted); }
+  .divider { display:flex; align-items:center; gap:8px; margin:24px 16px 8px; color:var(--muted); font-size:12px; font-weight:600; }
+  .divider::before, .divider::after { content:""; flex:1; height:1px; background:var(--line); }
+  .msg { position:relative; padding:2px 48px 2px 72px; }
+  .msg:hover { background:#2e3035; }
+  .msg.head { margin-top:16px; min-height:46px; padding-top:4px; }
+  .divider + .msg.head { margin-top:0; }
+  .msg .avatar { position:absolute; left:16px; top:6px; width:40px; height:40px; font-size:16px; }
+  .msg .meta { display:flex; align-items:baseline; gap:8px; }
+  .msg .author { font-weight:500; color:var(--bright); }
+  .msg time { font-size:12px; color:var(--muted); }
+  .msg .side { position:absolute; left:0; width:72px; top:5px; text-align:center; font-size:11px; visibility:hidden; }
+  .msg:hover .side { visibility:visible; }
+  .msg .text { white-space:pre-wrap; overflow-wrap:anywhere; color:var(--text); }
+  .msg .text a { color:var(--link); text-decoration:none; }
+  .msg .text a:hover { text-decoration:underline; }
+
+  #send { flex:none; padding:0 16px 24px; }
+  #send .box { display:flex; align-items:flex-end; gap:4px; padding:0 8px 0 16px; border-radius:8px; background:var(--input); }
+  #composer { flex:1; min-height:44px; max-height:50dvh; padding:11px 0; border:0; outline:0; resize:none; background:none; color:var(--text); line-height:1.375; }
+  #composer::placeholder { color:#6d6f78; }
+  #send .icon-btn { margin-bottom:6px; }
+
+  #members { flex:0 0 240px; background:var(--side); overflow-y:auto; padding:8px; }
+  #members h3 { margin:16px 8px 4px; font-size:12px; font-weight:600; letter-spacing:.02em; text-transform:uppercase; color:var(--muted); }
+  .member { display:flex; align-items:center; gap:12px; padding:6px 8px; border-radius:4px; color:var(--text); font-weight:500; }
+  .member:hover { background:var(--hover); }
+  .member span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+
+  #status { position:fixed; left:50%; bottom:90px; transform:translateX(-50%); max-width:calc(100vw - 32px); padding:10px 14px; border-radius:6px; background:#111214; color:var(--bright); font-size:14px; box-shadow:0 4px 14px rgba(0,0,0,.4); z-index:20; }
+  #status:empty { display:none; }
+
+  dialog { width:min(460px, calc(100vw - 32px)); padding:0; border:0; border-radius:8px; background:var(--main); color:var(--text); }
+  dialog::backdrop { background:rgba(0,0,0,.7); }
+  dialog .body { padding:16px 16px 20px; }
+  dialog h2 { margin:0 0 4px; color:var(--bright); font-size:20px; font-weight:600; }
+  dialog p { margin:0 0 20px; color:var(--muted); font-size:14px; }
+  dialog .prefix { display:flex; align-items:center; gap:8px; padding:0 10px; border-radius:4px; background:var(--rail); }
+  dialog .prefix i { color:var(--muted); }
+  dialog .prefix .field { padding-left:0; }
+  dialog footer { display:flex; justify-content:flex-end; gap:8px; padding:16px; background:var(--side); }
+
+  #scrim { display:none; }
+
+  /* ---------- Celular ---------- */
+  @media (max-width:760px) {
+    #menu { display:grid; }
+    #rail, #sidebar { position:fixed; top:0; bottom:0; z-index:10; transition:transform .2s; }
+    #rail { left:0; width:72px; }
+    #sidebar { left:72px; width:240px; }
+    #app:not(.drawer) #rail, #app:not(.drawer) #sidebar { transform:translateX(-320px); }
+    #app.drawer #scrim { display:block; position:fixed; inset:0; z-index:9; background:rgba(0,0,0,.6); }
+    #members { position:fixed; top:48px; right:0; bottom:0; z-index:8; box-shadow:-4px 0 12px rgba(0,0,0,.4); }
+    .msg { padding-right:16px; }
+    #status { bottom:80px; }
   }
 </style>
 </head>
 <body>
 <section id="login">
   <form>
-    <h1>DeltaChat</h1>
-    <input id="name" placeholder="Nome" aria-label="Nome" maxlength="24" autocomplete="username" required autofocus>
-    <input id="password" type="password" placeholder="Senha" aria-label="Senha" maxlength="200" autocomplete="current-password" required>
-    <input id="invite" placeholder="Código de convite" aria-label="Código de convite" maxlength="100" hidden>
+    <div class="brand"><i class="fa-solid fa-play fa-rotate-270"></i> DeltaChat</div>
+    <h1 id="loginTitle">Boas-vindas de volta!</h1>
+    <p class="sub" id="loginSub">Que bom te ver de novo!</p>
+    <div>
+      <label class="label" for="name">Nome de usuário</label>
+      <input class="field" id="name" maxlength="24" autocomplete="username" required autofocus>
+    </div>
+    <div>
+      <label class="label" for="password">Senha</label>
+      <input class="field" id="password" type="password" maxlength="200" autocomplete="current-password" required>
+    </div>
+    <div id="inviteBox" hidden>
+      <label class="label" for="invite">Código de convite</label>
+      <input class="field" id="invite" maxlength="100">
+    </div>
     <p id="loginError" class="error" role="alert"></p>
-    <button id="loginButton" class="primary">Entrar</button>
-    <p><span id="switchText">Ainda não tem conta?</span> <button type="button" id="switchMode" class="link">Criar conta</button></p>
+    <button id="loginButton" class="btn">Entrar</button>
+    <p class="switch"><span id="switchText">Precisando de uma conta?</span> <button type="button" id="switchMode" class="link">Registre-se</button></p>
   </form>
 </section>
 
 <section id="app" hidden>
-  <aside>
-    <h2>Canais</h2>
-    <nav id="rooms"></nav>
-    <form id="newRoom"><input placeholder="Criar canal" aria-label="Criar canal" maxlength="24"></form>
-    <h2>Online</h2>
-    <ul id="people"></ul>
-    <div id="me"><strong id="myName"></strong><button id="logout">Sair</button></div>
+  <nav id="rail" aria-label="Servidores">
+    <div class="server" title="DeltaChat"><i class="fa-solid fa-play fa-rotate-270"></i></div>
+    <div class="rail-line"></div>
+  </nav>
+
+  <aside id="sidebar">
+    <div id="serverName">DeltaChat</div>
+    <div id="channels">
+      <div class="category" id="textCategory">
+        <button class="title" id="toggleText"><i class="fa-solid fa-chevron-down"></i> Canais de texto</button>
+        <button class="add" id="newChannel" title="Criar canal" aria-label="Criar canal"><i class="fa-solid fa-plus"></i></button>
+      </div>
+      <div id="channelList"></div>
+    </div>
+    <div id="userPanel">
+      <div id="myAvatar" class="avatar dot"></div>
+      <div class="who"><strong id="myName"></strong><small>Online</small></div>
+      <button id="logout" class="icon-btn" title="Sair" aria-label="Sair"><i class="fa-solid fa-right-from-bracket"></i></button>
+    </div>
   </aside>
+  <div id="scrim"></div>
+
   <main>
-    <header><strong id="title"></strong><span id="status" role="status"></span><button id="share">Transmitir tela</button></header>
-    <section id="screen" hidden>
-      <div id="screenBar"><span id="screenText"></span><button id="watch" class="primary">Assistir</button></div>
-      <video id="video" autoplay playsinline controls hidden></video>
-    </section>
-    <div id="messages" aria-live="polite"></div>
-    <form id="send">
-      <input aria-label="Mensagem" maxlength="2000" autocomplete="off">
-      <button class="primary">Enviar</button>
-    </form>
+    <header>
+      <button id="menu" class="icon-btn" aria-label="Canais"><i class="fa-solid fa-bars"></i></button>
+      <div class="name"><i class="fa-solid fa-hashtag"></i><span id="title"></span></div>
+      <button id="share" class="icon-btn" title="Transmitir tela" aria-label="Transmitir tela"><i class="fa-solid fa-display"></i></button>
+      <button id="toggleMembers" class="icon-btn on" title="Lista de membros" aria-label="Lista de membros"><i class="fa-solid fa-user-group"></i></button>
+    </header>
+    <div id="content">
+      <section id="chat">
+        <section id="screen" hidden>
+          <div id="screenBar">
+            <i class="fa-solid fa-display"></i>
+            <span id="screenText"></span>
+            <button id="watch" class="btn">Assistir</button>
+          </div>
+          <video id="video" autoplay playsinline controls hidden></video>
+        </section>
+        <div id="messages" aria-live="polite"></div>
+        <form id="send">
+          <div class="box">
+            <textarea id="composer" rows="1" maxlength="2000" aria-label="Mensagem"></textarea>
+            <button class="icon-btn" title="Enviar" aria-label="Enviar"><i class="fa-solid fa-paper-plane"></i></button>
+          </div>
+        </form>
+      </section>
+      <aside id="members" aria-label="Membros"></aside>
+    </div>
   </main>
 </section>
 
+<div id="status" role="status"></div>
+
+<dialog id="channelDialog">
+  <form method="dialog" id="channelForm">
+    <div class="body">
+      <h2>Criar canal</h2>
+      <p>Em Canais de texto</p>
+      <label class="label" for="channelName">Nome do canal</label>
+      <div class="prefix"><i class="fa-solid fa-hashtag"></i><input class="field" id="channelName" maxlength="24" placeholder="novo-canal" autocomplete="off" required></div>
+    </div>
+    <footer>
+      <button type="button" class="btn ghost" id="cancelChannel">Cancelar</button>
+      <button class="btn">Criar canal</button>
+    </footer>
+  </form>
+</dialog>
+
 <script>
 const $ = (selector) => document.querySelector(selector);
-let myId = '', me = null, current = 0, channels = [], events = null;
+let myId = '', me = null, current = 0, channels = [], events = null, onlineNames = [];
 const unread = new Set();
-const history = new Map(); // canal -> { list, complete }, carregado quando o canal é aberto
+const history = new Map();  // canal -> { list, complete }, carregado quando o canal é aberto
 const arriving = new Map(); // canal -> mensagens que chegaram enquanto o histórico carregava
 let loadingOlder = false;
+const GROUP_MS = 7 * 60 * 1000; // mensagens seguidas da mesma pessoa nesse intervalo ficam juntas
+
+const setStatus = (text) => { $('#status').textContent = text; };
+const saved = (key, fallback) => { try { return localStorage.getItem(key) ?? fallback; } catch { return fallback; } };
+const save = (key, value) => { try { localStorage.setItem(key, value); } catch {} };
+
+// textContent em tudo: ninguém consegue injetar HTML pelo chat
+function el(tag, text = '', className = '') {
+  const node = document.createElement(tag);
+  node.textContent = text;
+  node.className = className;
+  return node;
+}
+function icon(name) {
+  const i = document.createElement('i');
+  i.className = 'fa-solid ' + name;
+  return i;
+}
+
+// ---- Avatares: cor e iniciais tiradas do nome ----
+const COLORS = ['#5865f2', '#3ba55c', '#faa61a', '#ed4245', '#eb459e', '#00a8fc', '#9b59b6', '#e67e22'];
+function colorFor(name) {
+  let hash = 0;
+  for (const char of name.toLowerCase()) hash = (hash * 31 + char.codePointAt(0)) >>> 0;
+  return COLORS[hash % COLORS.length];
+}
+function initials(name) {
+  const words = name.trim().split(/\s+/);
+  return [...words[0]][0].toUpperCase() + (words[1] ? [...words[1]][0].toUpperCase() : '');
+}
+function avatar(name, extra = '') {
+  const node = el('div', initials(name), 'avatar ' + extra);
+  node.style.background = colorFor(name);
+  node.setAttribute('aria-hidden', 'true');
+  return node;
+}
 
 // ---- Entrar e criar conta ----
 let registering = false, inviteRequired = false;
 
 function setMode(register) {
   registering = register;
-  $('#invite').hidden = !register || !inviteRequired;
-  $('#invite').required = !$('#invite').hidden;
+  $('#inviteBox').hidden = !register || !inviteRequired;
+  $('#invite').required = !$('#inviteBox').hidden;
   $('#password').autocomplete = register ? 'new-password' : 'current-password';
-  $('#loginButton').textContent = register ? 'Criar conta' : 'Entrar';
-  $('#switchText').textContent = register ? 'Já tem conta?' : 'Ainda não tem conta?';
-  $('#switchMode').textContent = register ? 'Entrar' : 'Criar conta';
+  $('#loginTitle').textContent = register ? 'Criar uma conta' : 'Boas-vindas de volta!';
+  $('#loginSub').textContent = register ? 'Escolha um nome e uma senha.' : 'Que bom te ver de novo!';
+  $('#loginButton').textContent = register ? 'Continuar' : 'Entrar';
+  $('#switchText').textContent = register ? 'Já tem uma conta?' : 'Precisando de uma conta?';
+  $('#switchMode').textContent = register ? 'Entrar' : 'Registre-se';
   $('#loginError').textContent = '';
 }
 $('#switchMode').onclick = () => setMode(!registering);
@@ -148,6 +346,7 @@ $('#logout').onclick = async () => {
 function start(user) {
   me = user;
   $('#myName').textContent = user.name;
+  $('#myAvatar').replaceWith(Object.assign(avatar(user.name, 'dot'), { id: 'myAvatar' }));
   $('#login').hidden = true;
   $('#app').hidden = false;
   connect();
@@ -164,9 +363,9 @@ fetch('/me').then(async (res) => {
 function connect() {
   events = new EventSource('/events');
   const on = (type, fn) => events.addEventListener(type, (e) => fn(JSON.parse(e.data)));
-  events.onopen = () => { $('#status').textContent = ''; };
+  events.onopen = () => setStatus('');
   events.onerror = async () => {
-    $('#status').textContent = 'Reconectando...';
+    setStatus('Reconectando...');
     const res = await fetch('/me').catch(() => null);
     if (res?.status === 401) location.reload(); // sessão expirou
   };
@@ -180,81 +379,170 @@ function connect() {
     stopWatching();
     closeViewers();
     if (stream) announceShare(); // caiu e voltou: retoma a transmissão
-    if (!channel(current)) current = channels[0]?.id || 0;
+    if (!channel(current)) current = channels.find((c) => c.type === 'text')?.id || 0;
     openRoom(current);
   });
   on('channel', (data) => {
     if (!channel(data.id)) channels.push(data);
-    drawRooms();
+    drawChannels();
   });
   on('share', ({ channel: id, share }) => {
     share ? shares.set(id, share) : shares.delete(id);
     if (id === current) { stopWatching(); drawScreen(); }
   });
   on('signal', handleSignal);
-  on('online', (names) => {
-    $('#people').replaceChildren(...names.map((name) => el('li', name)));
-  });
+  on('online', (names) => { onlineNames = names; drawMembers(); });
   on('message', (message) => {
     const cached = history.get(message.channel);
-    if (cached && !cached.list.some((m) => m.id === message.id)) cached.list.push(message);
-    if (message.channel !== current) { unread.add(message.channel); return drawRooms(); }
+    if (cached?.list.some((m) => m.id === message.id)) return; // já estava na tela
+    cached?.list.push(message);
+    if (message.channel !== current) { unread.add(message.channel); return drawChannels(); }
     if (!cached) return arriving.set(current, [...(arriving.get(current) || []), message]);
     const box = $('#messages');
     const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 80;
-    box.querySelector('.empty')?.remove();
-    box.append(drawMessage(message));
+    const prev = cached.list[cached.list.indexOf(message) - 1];
+    if (!prev || !sameDay(prev.at, message.at)) box.append(divider(message.at));
+    box.append(drawMessage(message, startsGroup(message, prev)));
     if (atBottom || message.userId === me.id) box.scrollTop = box.scrollHeight;
   });
 }
 
 const channel = (id) => channels.find((c) => c.id === id);
 
-// textContent em tudo: ninguém consegue injetar HTML pelo chat
-function el(tag, text, className = '') {
-  const node = document.createElement(tag);
-  node.textContent = text;
-  node.className = className;
+// ---- Mensagens ----
+const sameDay = (a, b) => new Date(a).toDateString() === new Date(b).toDateString();
+const hm = (at) => new Date(at).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+
+function startsGroup(message, prev) {
+  return !prev || prev.userId !== message.userId || message.at - prev.at > GROUP_MS || !sameDay(prev.at, message.at);
+}
+
+function when(at) {
+  const yesterday = new Date();
+  yesterday.setDate(yesterday.getDate() - 1);
+  if (sameDay(at, Date.now())) return 'Hoje às ' + hm(at);
+  if (sameDay(at, yesterday)) return 'Ontem às ' + hm(at);
+  return new Date(at).toLocaleDateString('pt-BR') + ' ' + hm(at);
+}
+
+function divider(at) {
+  return el('div', new Date(at).toLocaleDateString('pt-BR', { day: 'numeric', month: 'long', year: 'numeric' }), 'divider');
+}
+
+// Transforma endereços http(s) em links, sem nunca montar HTML a partir do texto
+function addText(node, text) {
+  let last = 0;
+  for (const match of text.matchAll(/https?:\/\/[^\s<>"]+/g)) {
+    node.append(text.slice(last, match.index));
+    const url = match[0].replace(/[.,;:!?)\]]+$/, '');
+    try {
+      const link = el('a', url);
+      link.href = new URL(url).href;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      node.append(link);
+    } catch {
+      node.append(url);
+    }
+    last = match.index + url.length;
+  }
+  node.append(text.slice(last));
+}
+
+function drawMessage(message, head) {
+  const node = el('div', '', head ? 'msg head' : 'msg');
+  if (head) {
+    const meta = el('div', '', 'meta');
+    const time = el('time', when(message.at));
+    time.dateTime = new Date(message.at).toISOString();
+    meta.append(el('span', message.name, 'author'), time);
+    node.append(avatar(message.name), meta);
+  } else {
+    node.append(el('time', hm(message.at), 'side'));
+  }
+  const text = el('div', '', 'text');
+  addText(text, message.text);
+  node.append(text);
   return node;
 }
 
-function drawMessage({ name, text, at }) {
-  const node = el('div', '', 'msg');
-  const date = new Date(at);
-  const today = date.toDateString() === new Date().toDateString();
-  const time = today
-    ? date.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })
-    : date.toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
-  node.append(el('strong', name), el('time', time), el('div', text));
+function welcome(name) {
+  const node = el('div', '', 'welcome');
+  const big = el('div', '', 'big');
+  big.append(icon('fa-hashtag'));
+  node.append(big, el('h2', 'Boas-vindas a #' + name + '!'), el('p', 'Este é o começo do canal #' + name + '.'));
   return node;
 }
 
-function drawRooms() {
-  $('#rooms').replaceChildren(...channels.filter((c) => c.type === 'text').map((c) => {
-    const button = el('button', '# ' + c.name,
-      c.id === current ? 'active' : unread.has(c.id) ? 'unread' : '');
-    button.onclick = () => openRoom(c.id);
+function drawHistory() {
+  const box = $('#messages');
+  const cached = history.get(current);
+  if (!cached) return box.replaceChildren(el('div', 'Carregando...', 'loading'));
+  const nodes = cached.complete ? [welcome(channel(current)?.name || '')] : [];
+  cached.list.forEach((message, i) => {
+    const prev = cached.list[i - 1];
+    if (!prev || !sameDay(prev.at, message.at)) nodes.push(divider(message.at));
+    nodes.push(drawMessage(message, startsGroup(message, prev)));
+  });
+  box.replaceChildren(...nodes);
+}
+
+// ---- Canais e membros ----
+let textClosed = saved('dc-text-closed', '') === '1';
+$('#toggleText').onclick = () => {
+  textClosed = !textClosed;
+  save('dc-text-closed', textClosed ? '1' : '');
+  drawChannels();
+};
+
+function drawChannels() {
+  $('#textCategory').classList.toggle('closed', textClosed);
+  const list = channels.filter((c) => c.type === 'text' && (!textClosed || c.id === current || unread.has(c.id)));
+  $('#channelList').replaceChildren(...list.map((c) => {
+    const button = el('button', '', 'channel' + (c.id === current ? ' active' : unread.has(c.id) ? ' unread' : ''));
+    button.append(icon('fa-hashtag'), el('span', c.name));
+    button.onclick = () => { openRoom(c.id); closeDrawer(); };
     return button;
   }));
 }
 
-function drawHistory() {
-  const list = history.get(current)?.list.map(drawMessage);
-  if (!list) return $('#messages').replaceChildren(el('p', 'Carregando...', 'empty'));
-  $('#messages').replaceChildren(...(list.length ? list : [el('p', 'Nenhuma mensagem ainda. Mande a primeira.', 'empty')]));
+function drawMembers() {
+  const items = onlineNames.map((name) => {
+    const row = el('div', '', 'member');
+    row.append(avatar(name, 'dot'), el('span', name));
+    return row;
+  });
+  $('#members').replaceChildren(el('h3', 'Online — ' + onlineNames.length), ...items);
 }
+
+const narrow = matchMedia('(max-width:760px)');
+let showMembers = !narrow.matches && saved('dc-members', '1') === '1';
+function drawMembersToggle() {
+  $('#members').hidden = !showMembers;
+  $('#toggleMembers').classList.toggle('on', showMembers);
+}
+$('#toggleMembers').onclick = () => {
+  showMembers = !showMembers;
+  if (!narrow.matches) save('dc-members', showMembers ? '1' : '');
+  drawMembersToggle();
+};
+drawMembersToggle();
+
+const closeDrawer = () => $('#app').classList.remove('drawer');
+$('#menu').onclick = () => $('#app').classList.add('drawer');
+$('#scrim').onclick = closeDrawer;
 
 async function openRoom(id) {
   if (id !== current) leaveScreen();
   current = id;
   drawScreen();
   unread.delete(id);
-  drawRooms();
+  drawChannels();
   const name = channel(id)?.name || '';
-  $('#title').textContent = '# ' + name;
-  $('#send input').placeholder = 'Mensagem em #' + name;
+  $('#title').textContent = name;
+  $('#composer').placeholder = 'Conversar em #' + name;
   drawHistory();
-  $('#send input').focus();
+  if (!narrow.matches) $('#composer').focus();
   if (!id || history.has(id)) return void ($('#messages').scrollTop = $('#messages').scrollHeight);
   const data = await get('/messages?channel=' + id);
   if (!data) return;
@@ -281,13 +569,13 @@ $('#messages').onscroll = async () => {
   cached.list.unshift(...data.messages);
   cached.complete = data.complete;
   const fromBottom = box.scrollHeight - box.scrollTop;
-  box.prepend(...data.messages.map(drawMessage));
+  drawHistory();
   box.scrollTop = box.scrollHeight - fromBottom; // mantém o lugar onde a pessoa estava
 };
 
 // ---- Transmissão de tela (WebRTC, direto entre os navegadores) ----
 const RTC = { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] };
-let shares = new Map();     // sala -> quem transmite
+let shares = new Map();     // canal -> quem transmite
 let stream = null;          // minha tela, quando estou transmitindo
 let shareRoom = 0;
 const viewers = new Map();  // id de quem me assiste -> conexão
@@ -309,14 +597,14 @@ function gathered(pc) {
 $('#share').onclick = async () => {
   if (stream) return stopSharing();
   if (!navigator.mediaDevices?.getDisplayMedia) {
-    $('#status').textContent = 'Para transmitir, abra no computador por HTTPS ou localhost';
+    setStatus('Para transmitir, abra no computador por HTTPS ou localhost');
     return;
   }
   const room = current;
   try {
     stream = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: 30 }, audio: true });
   } catch (error) {
-    if (error.name !== 'NotAllowedError') $('#status').textContent = 'Não deu para capturar a tela';
+    if (error.name !== 'NotAllowedError') setStatus('Não deu para capturar a tela');
     return;
   }
   shareRoom = room;
@@ -329,7 +617,7 @@ async function announceShare() {
   if (!await post('/share', { from: myId, channel: shareRoom, on: true })) {
     const reason = $('#status').textContent;
     await stopSharing();
-    $('#status').textContent = reason;
+    setStatus(reason);
   }
 }
 
@@ -361,7 +649,7 @@ $('#watch').onclick = () => {
     if (pc.connectionState !== 'failed' || watching?.pc !== pc) return;
     stopWatching();
     drawScreen();
-    $('#status').textContent = 'Não deu para conectar à transmissão';
+    setStatus('Não deu para conectar à transmissão');
   };
   signal(share.id, 'watch');
   drawScreen();
@@ -414,7 +702,10 @@ async function handleSignal({ from, type, sdp }) {
 function drawScreen() {
   const share = shares.get(current);
   const mine = share?.id === myId;
-  $('#share').textContent = stream ? 'Parar transmissão' : 'Transmitir tela';
+  const label = stream ? 'Parar transmissão' : 'Transmitir tela';
+  $('#share').title = label;
+  $('#share').setAttribute('aria-label', label);
+  $('#share').classList.toggle('live', Boolean(stream));
   $('#screen').hidden = !share;
   $('#video').hidden = !watching;
   $('#watch').hidden = mine;
@@ -422,6 +713,7 @@ function drawScreen() {
   if (share) $('#screenText').textContent = mine ? 'Você está transmitindo a tela' : share.name + ' está transmitindo a tela';
 }
 
+// ---- Envio ----
 const post = (url, data) => request(url, {
   method: 'POST',
   headers: { 'Content-Type': 'application/json' },
@@ -435,32 +727,56 @@ async function request(url, options) {
     if (res.status === 401) return location.reload(); // sessão expirou: volta para o login
     const body = await res.json();
     if (!res.ok) throw new Error(body.error);
-    $('#status').textContent = '';
+    setStatus('');
     return body;
   } catch (error) {
-    $('#status').textContent = 'Não enviado: ' + error.message;
+    setStatus('Não enviado: ' + error.message);
   }
 }
 
-$('#send').onsubmit = async (e) => {
-  e.preventDefault();
-  const input = $('#send input');
-  const text = input.value.trim();
-  if (!text) return;
-  input.value = '';
-  const sent = await post('/messages', { channel: current, text });
-  if (!sent && !input.value) input.value = text; // devolve o texto se falhar
+// Caixa de texto cresce com o conteúdo; Enter envia, Shift+Enter quebra a linha
+const composer = $('#composer');
+function fitComposer() {
+  composer.style.height = 'auto';
+  composer.style.height = composer.scrollHeight + 'px';
+}
+composer.oninput = fitComposer;
+composer.onkeydown = (e) => {
+  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+    e.preventDefault();
+    $('#send').requestSubmit();
+  }
 };
 
-$('#newRoom').onsubmit = async (e) => {
+$('#send').onsubmit = async (e) => {
   e.preventDefault();
-  const input = $('#newRoom input');
-  if (!input.value.trim()) return;
-  const created = await post('/channels', { name: input.value });
+  const text = composer.value.trim();
+  if (!text) return;
+  composer.value = '';
+  fitComposer();
+  const sent = await post('/messages', { channel: current, text });
+  if (!sent && !composer.value) { composer.value = text; fitComposer(); } // devolve o texto se falhar
+};
+
+// ---- Criar canal ----
+$('#newChannel').onclick = () => {
+  $('#channelName').value = '';
+  $('#channelDialog').showModal();
+};
+$('#cancelChannel').onclick = () => $('#channelDialog').close();
+$('#channelName').oninput = (e) => {
+  e.target.value = e.target.value.toLowerCase().replace(/\s/g, '-');
+};
+$('#channelForm').onsubmit = async (e) => {
+  e.preventDefault();
+  const name = $('#channelName').value.trim();
+  if (!name) return;
+  const created = await post('/channels', { name });
   if (!created) return;
-  input.value = '';
+  $('#channelDialog').close();
   if (!channel(created.id)) channels.push(created);
   openRoom(created.id);
+  closeDrawer();
 };
 </script>
 </body>
