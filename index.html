@@ -164,6 +164,20 @@
   #dropZone div { padding:32px 48px; border-radius:12px; border:2px dashed #fff; background:var(--accent); color:#fff; text-align:center; font-size:20px; font-weight:600; }
   #dropZone i { display:block; margin-bottom:10px; font-size:40px; }
   .attachment { cursor:zoom-in; }
+  .reactions { display:flex; flex-wrap:wrap; gap:4px; margin-top:4px; }
+  .reaction { height:26px; display:flex; align-items:center; gap:6px; padding:0 8px; border-radius:8px; border:1px solid transparent; background:#2b2d31; color:var(--text); font-size:14px; font-weight:600; }
+  .reaction:hover { border-color:#4e5058; }
+  .reaction.mine { background:rgba(88,101,242,.18); border-color:var(--accent); color:#c9cdfb; }
+  .reaction i { font-size:15px; }
+  .reaction.add { display:none; color:var(--muted); }
+  .msg:hover .reaction.add { display:flex; }
+  #picker { position:fixed; z-index:35; width:288px; padding:10px; border-radius:8px; background:var(--side); box-shadow:0 8px 24px rgba(0,0,0,.5); }
+  #picker h4 { margin:0 4px 8px; font-size:12px; font-weight:600; text-transform:uppercase; color:var(--muted); }
+  #picker .grid { display:grid; grid-template-columns:repeat(5, 1fr); gap:4px; }
+  #picker button { height:46px; display:grid; place-items:center; border-radius:6px; font-size:22px; }
+  #picker button:hover { background:var(--active); }
+  #picker button.mine { background:rgba(88,101,242,.25); }
+  #picker .label { margin:8px 4px 0; min-height:18px; font-size:13px; color:var(--text); text-transform:none; letter-spacing:0; font-weight:500; }
   .attachments { display:flex; flex-wrap:wrap; align-items:flex-start; gap:8px; margin-top:2px; }
   .attachments .embed { margin-top:4px; }
   #lightbox { position:fixed; inset:0; z-index:50; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:10px; padding:24px; background:rgba(0,0,0,.85); }
@@ -407,6 +421,7 @@
 <div id="status" role="status"></div>
 <div id="audios" hidden></div>
 <div id="card" hidden></div>
+<div id="picker" hidden></div>
 <div id="dropZone" hidden><div><i class="fa-solid fa-image"></i><span id="dropText">Solte para enviar</span></div></div>
 <div id="lightbox" hidden><img alt=""><a target="_blank" rel="noopener noreferrer">Abrir original</a></div>
 
@@ -712,6 +727,15 @@ function connect() {
     message.editedAt = editedAt;
     if (where === current) redrawMessages();
   });
+  on('reaction', ({ id, channel: where, reaction, userId, on }) => {
+    const message = history.get(where)?.list.find((m) => m.id === id);
+    if (!message) return;
+    const ids = (message.reactions[reaction] ||= []).filter((x) => x !== userId);
+    if (on) ids.push(userId);
+    if (ids.length) message.reactions[reaction] = ids;
+    else delete message.reactions[reaction];
+    if (where === current) updateReactions(message);
+  });
   on('message-deleted', ({ id, channel: where }) => {
     const cached = history.get(where);
     if (!cached) return;
@@ -830,10 +854,111 @@ function drawMessage(message, head) {
     }
     node.append(gallery);
   }
+  const reactions = drawReactions(message);
+  if (reactions) node.append(reactions);
   const tools = messageTools(message);
   if (tools) node.append(tools);
   return node;
 }
+
+// ---- Reações ----
+const REACTIONS = {
+  like: ['fa-thumbs-up', '#f0b232', 'Curti'],
+  heart: ['fa-heart', '#f23f43', 'Amei'],
+  laugh: ['fa-face-laugh-squint', '#f0b232', 'Rindo'],
+  wow: ['fa-face-surprise', '#f0b232', 'Uau'],
+  sad: ['fa-face-sad-tear', '#5b9cf2', 'Triste'],
+  angry: ['fa-face-angry', '#e67e22', 'Bravo'],
+  fire: ['fa-fire', '#ff7a18', 'Fogo'],
+  clap: ['fa-hands-clapping', '#f0b232', 'Palmas'],
+  star: ['fa-star', '#f0b232', 'Estrela'],
+  trophy: ['fa-trophy', '#f0b232', 'Troféu'],
+  crown: ['fa-crown', '#f0b232', 'Coroa'],
+  check: ['fa-check', '#23a55a', 'Certo'],
+  xmark: ['fa-xmark', '#f23f43', 'Errado'],
+  dislike: ['fa-thumbs-down', '#949ba4', 'Não curti'],
+  eye: ['fa-eye', '#dbdee1', 'De olho'],
+  skull: ['fa-skull', '#dbdee1', 'Morri'],
+  ghost: ['fa-ghost', '#dbdee1', 'Fantasma'],
+  brain: ['fa-brain', '#eb459e', 'Gênio'],
+  gamepad: ['fa-gamepad', '#8c95f7', 'Bora jogar'],
+  question: ['fa-question', '#8c95f7', 'Hein?'],
+};
+
+function reactionIcon(key) {
+  const [name, color] = REACTIONS[key];
+  const node = icon(name);
+  node.style.color = color;
+  return node;
+}
+
+function drawReactions(message) {
+  const entries = Object.entries(message.reactions || {}).filter(([key, ids]) => REACTIONS[key] && ids.length);
+  if (!entries.length) return null;
+  const bar = el('div', '', 'reactions');
+  for (const [key, ids] of entries) {
+    const mine = ids.includes(me.id);
+    const pill = el('button', '', 'reaction' + (mine ? ' mine' : ''));
+    pill.type = 'button';
+    pill.append(reactionIcon(key), String(ids.length));
+    pill.title = REACTIONS[key][2] + ': ' + ids.map((id) => nameOf(id, 'alguém')).join(', ');
+    pill.onclick = () => react(message.id, key, !mine);
+    bar.append(pill);
+  }
+  const add = el('button', '', 'reaction add');
+  add.type = 'button';
+  add.title = 'Adicionar reação';
+  add.setAttribute('aria-label', 'Adicionar reação');
+  add.append(icon('fa-face-smile'), icon('fa-plus'));
+  add.onclick = (e) => { e.stopPropagation(); openPicker(message.id, add.getBoundingClientRect()); };
+  bar.append(add);
+  return bar;
+}
+
+const react = (id, reaction, on) => post('/reactions', { id, reaction, on });
+
+// Troca só as reações daquela mensagem na tela, sem redesenhar o resto
+function updateReactions(message) {
+  const node = document.querySelector(`#messages .msg[data-id="${message.id}"]`);
+  if (!node || node.classList.contains('editing')) return;
+  node.querySelector('.reactions')?.remove();
+  const bar = drawReactions(message);
+  if (!bar) return;
+  const tools = node.querySelector('.tools');
+  tools ? node.insertBefore(bar, tools) : node.append(bar);
+}
+
+let pickerFor = 0;
+function openPicker(messageId, rect) {
+  const message = findMessage(messageId);
+  if (!message) return;
+  pickerFor = messageId;
+  const box = $('#picker');
+  const label = el('div', 'Escolha uma reação', 'label');
+  const grid = el('div', '', 'grid');
+  for (const key of Object.keys(REACTIONS)) {
+    const mine = message.reactions?.[key]?.includes(me.id);
+    const button = el('button', '', mine ? 'mine' : '');
+    button.type = 'button';
+    button.title = REACTIONS[key][2];
+    button.setAttribute('aria-label', REACTIONS[key][2]);
+    button.append(reactionIcon(key));
+    button.onmouseenter = () => { label.textContent = REACTIONS[key][2]; };
+    button.onclick = () => {
+      box.hidden = true;
+      react(messageId, key, !mine);
+    };
+    grid.append(button);
+  }
+  box.replaceChildren(el('h4', 'Reações'), grid, label);
+  box.hidden = false;
+  const left = Math.max(8, Math.min(rect.right - 288, innerWidth - 296));
+  const top = rect.top - box.offsetHeight - 8 > 8 ? rect.top - box.offsetHeight - 8 : Math.min(rect.bottom + 8, innerHeight - box.offsetHeight - 8);
+  box.style.left = left + 'px';
+  box.style.top = top + 'px';
+}
+document.addEventListener('click', (e) => { if (!$('#picker').contains(e.target)) $('#picker').hidden = true; });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') $('#picker').hidden = true; });
 
 // ---- Editar e apagar mensagens ----
 let editing = null; // { id, value } da mensagem sendo editada
@@ -852,6 +977,10 @@ function toolButton(iconName, label, action, className = '') {
 
 function messageTools(message) {
   const tools = el('div', '', 'tools');
+  tools.append(toolButton('fa-face-smile', 'Adicionar reação', (e) => {
+    e.stopPropagation();
+    openPicker(message.id, e.currentTarget.getBoundingClientRect());
+  }));
   if (message.userId === me.id) tools.append(toolButton('fa-pen', 'Editar', () => startEdit(message.id)));
   if (message.userId === me.id || me.admin) {
     tools.append(toolButton('fa-trash', 'Apagar (Shift apaga sem perguntar)', (e) => removeMessage(message.id, e.shiftKey), 'danger'));

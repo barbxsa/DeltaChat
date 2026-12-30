@@ -153,6 +153,10 @@ function imageType(data) {
   return null;
 }
 
+// Reações aceitas (os ícones ficam no navegador; aqui só os nomes)
+const REACTIONS = new Set(['like', 'heart', 'laugh', 'wow', 'sad', 'angry', 'fire', 'clap', 'star', 'trophy',
+  'crown', 'check', 'xmark', 'dislike', 'eye', 'skull', 'ghost', 'brain', 'gamepad', 'question']);
+
 const MAX_IMAGE = 8 * 1024 * 1024; // 8 MB por imagem (dá para GIF de perfil)
 
 // Atualiza o usuário em todas as abas abertas e avisa todo mundo
@@ -440,6 +444,21 @@ async function handle(req, res) {
     const editedAt = await db.editMessage(message.id, text);
     const change = { id: Number(message.id), channel: message.channel_id, text, editedAt };
     broadcast('message-edited', change);
+    return reply(res, 200, change);
+  }
+
+  // Reagir ou tirar a reação
+  if (route === 'POST /reactions') {
+    const body = await readJson(req);
+    const key = String(body.reaction ?? '');
+    if (!REACTIONS.has(key)) return reply(res, 400, { error: 'Reação inválida' });
+    const message = await db.getMessage(Number(body.id) || 0);
+    if (!message) return reply(res, 404, { error: 'Mensagem não encontrada' });
+    const on = Boolean(body.on);
+    if (on && await db.countReactionKinds(message.id) >= 20) return reply(res, 400, { error: 'Essa mensagem já tem reações demais' });
+    await db.setReaction(message.id, user.id, key, on);
+    const change = { id: Number(message.id), channel: message.channel_id, reaction: key, userId: user.id, on };
+    broadcast('reaction', change);
     return reply(res, 200, change);
   }
 

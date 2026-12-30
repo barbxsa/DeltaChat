@@ -53,6 +53,17 @@ const TABLES = [
     CONSTRAINT messages_channel_fk FOREIGN KEY (channel_id) REFERENCES channels (id) ON DELETE CASCADE,
     CONSTRAINT messages_user_fk FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+  `CREATE TABLE IF NOT EXISTS reactions (
+    message_id BIGINT UNSIGNED NOT NULL,
+    user_id INT UNSIGNED NOT NULL,
+    reaction VARCHAR(32) NOT NULL,
+    created_at DATETIME(3) NOT NULL,
+    PRIMARY KEY (message_id, user_id, reaction),
+    KEY reactions_user (user_id),
+    CONSTRAINT reactions_message_fk FOREIGN KEY (message_id) REFERENCES messages (id) ON DELETE CASCADE,
+    CONSTRAINT reactions_user_fk FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
 ];
 
 // Lê mysql://usuario:senha@host:porta/banco (a Hostinger cria a variável DATABASE_URL assim).
@@ -261,6 +272,7 @@ const toMessage = (row) => ({
   at: row.created_at.getTime(),
   editedAt: row.edited_at ? row.edited_at.getTime() : null,
   attachments: parseAttachments(row.attachments),
+  reactions: {}, // reação -> [ids de quem reagiu]
 });
 
 // As mensagens mais recentes do canal, ou as anteriores a "before" (para rolar para cima)
@@ -272,7 +284,35 @@ async function listMessages(channelId, before, limit) {
      ORDER BY m.id DESC LIMIT ?`,
     before ? [channelId, before, limit] : [channelId, limit],
   );
-  return rows.reverse().map(toMessage);
+  const messages = rows.reverse().map(toMessage);
+  if (messages.length) {
+    const byId = new Map(messages.map((m) => [m.id, m]));
+    const reactions = await query(
+      'SELECT message_id, user_id, reaction FROM reactions WHERE message_id IN (?) ORDER BY created_at',
+      [[...byId.keys()]],
+    );
+    for (const row of reactions) {
+      const list = byId.get(Number(row.message_id)).reactions;
+      (list[row.reaction] ||= []).push(row.user_id);
+    }
+  }
+  return messages;
+}
+
+// Liga ou desliga a reação de uma pessoa numa mensagem
+async function setReaction(messageId, userId, reaction, on) {
+  if (on) {
+    await query(
+      'INSERT IGNORE INTO reactions (message_id, user_id, reaction, created_at) VALUES (?, ?, ?, ?)',
+      [messageId, userId, reaction, new Date()],
+    );
+  } else {
+    await query('DELETE FROM reactions WHERE message_id = ? AND user_id = ? AND reaction = ?', [messageId, userId, reaction]);
+  }
+}
+
+async function countReactionKinds(messageId) {
+  return (await query('SELECT COUNT(DISTINCT reaction) AS kinds FROM reactions WHERE message_id = ?', [messageId]))[0].kinds;
 }
 
 async function createMessage(channelId, user, text, attachments = []) {
@@ -283,7 +323,7 @@ async function createMessage(channelId, user, text, attachments = []) {
   );
   return {
     id: Number(result.insertId), channel: channelId, userId: user.id, name: user.name,
-    text, at: at.getTime(), editedAt: null, attachments,
+    text, at: at.getTime(), editedAt: null, attachments, reactions: {},
   };
 }
 
@@ -306,5 +346,5 @@ async function deleteMessage(message) {
 module.exports = {
   connect, createUser, getUser, updateProfile, setUserImage, getMedia, deleteChannel,
   findUserByName, createSession, findSessionUser, deleteSession,
-  deleteExpiredSessions, listChannels, createChannel, listUsers, countChannels, listMessages, createMessage, getMessage, editMessage, deleteMessage, saveAttachment, ownedMedia,
+  deleteExpiredSessions, listChannels, createChannel, listUsers, countChannels, listMessages, createMessage, getMessage, editMessage, deleteMessage, saveAttachment, ownedMedia, setReaction, countReactionKinds,
 };

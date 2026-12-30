@@ -45,7 +45,7 @@ A pessoa precisa recarregar a página para ver as lixeiras nos canais.
 - **MySQL:** usuários (senha com hash scrypt, perfil e flag de admin), sessões, canais, mensagens e as imagens: perfil, capa e as enviadas no chat (tabela `media`). Ao apagar uma mensagem ou um canal, as imagens dele são apagadas junto.
 - **Memória:** quem está online, quem está em cada call e quem está transmitindo. Isso some ao reiniciar, de propósito.
 
-Tabelas: `users`, `sessions`, `channels`, `messages`, `media`. Colunas novas são criadas sozinhas quando o servidor sobe.
+Tabelas: `users`, `sessions`, `channels`, `messages`, `media`, `reactions`. Colunas novas são criadas sozinhas quando o servidor sobe.
 
 ## Como funciona
 
