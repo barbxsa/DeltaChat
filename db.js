@@ -57,7 +57,7 @@ const TABLES = [
   `CREATE TABLE IF NOT EXISTS reactions (
     message_id BIGINT UNSIGNED NOT NULL,
     user_id INT UNSIGNED NOT NULL,
-    reaction VARCHAR(32) NOT NULL,
+    reaction VARCHAR(255) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
     created_at DATETIME(3) NOT NULL,
     PRIMARY KEY (message_id, user_id, reaction),
     KEY reactions_user (user_id),
@@ -122,6 +122,14 @@ async function connect() {
   await addColumn('users', 'banner_id', 'BIGINT UNSIGNED NULL');
   await addColumn('users', 'color', 'CHAR(7) NULL');
   await addColumn('users', 'bio', 'VARCHAR(190) NULL');
+  // Reações com GIF guardam o caminho do GIF: a coluna antiga cresce para 255
+  const [[reactionColumn]] = await pool.query(
+    `SELECT CHARACTER_MAXIMUM_LENGTH AS size FROM information_schema.COLUMNS
+     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'reactions' AND COLUMN_NAME = 'reaction'`,
+  );
+  if (reactionColumn && reactionColumn.size < 255) {
+    await pool.query('ALTER TABLE reactions MODIFY reaction VARCHAR(255) CHARACTER SET ascii COLLATE ascii_bin NOT NULL');
+  }
   await addColumn('users', 'status', "VARCHAR(10) NOT NULL DEFAULT 'online'");
   await addColumn('messages', 'attachments', 'TEXT NULL'); // JSON: [{ id, w, h }] das imagens da mensagem
   const [[{ total }]] = await pool.query('SELECT COUNT(*) AS total FROM channels');

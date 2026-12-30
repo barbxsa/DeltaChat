@@ -171,6 +171,10 @@ function imageType(data) {
 const REACTIONS = new Set(['like', 'heart', 'laugh', 'wow', 'sad', 'angry', 'fire', 'clap', 'star', 'trophy',
   'crown', 'check', 'xmark', 'dislike', 'eye', 'skull', 'ghost', 'brain', 'gamepad', 'question']);
 
+// Reação com GIF: "gif:" + servidor e caminho do GIF pequeno (só servidores de GIF conhecidos)
+const GIF_REACTION = /^gif:(static\d*\.klipy\.com|media\d*\.tenor\.com)\/(?!.*\.\.)[A-Za-z0-9_.\/-]{1,200}$/;
+const validReaction = (key) => REACTIONS.has(key) || GIF_REACTION.test(key);
+
 const MAX_IMAGE = 8 * 1024 * 1024; // 8 MB por imagem (dá para GIF de perfil)
 
 // Atualiza o usuário em todas as abas abertas e avisa todo mundo
@@ -245,6 +249,40 @@ async function findGif(link) {
   if (embeds.size > 1000) embeds.delete(embeds.keys().next().value);
   embeds.set(link, result);
   return result;
+}
+
+// ---- Busca de GIFs (API da KLIPY, no formato da antiga API do Tenor, que o Google desligou).
+// A chave fica só aqui no servidor. ----
+const GIF_API = process.env.KLIPY_URL || 'https://api.klipy.com/v2';
+const GIF_MEDIA = /^https:\/\/(static\d*\.klipy\.com|media\d*\.tenor\.com)\//;
+const gifSearches = new Map(); // busca -> { at, data }, por 10 minutos
+
+async function searchGifs(term, pos) {
+  const cacheKey = term + '|' + pos;
+  const cached = gifSearches.get(cacheKey);
+  if (cached && Date.now() - cached.at < 10 * 60000) return cached.data;
+  const params = new URLSearchParams({
+    key: process.env.KLIPY_API_KEY, limit: '24',
+    media_filter: 'gif,tinygif', contentfilter: 'medium', locale: 'pt_BR', country: 'BR',
+  });
+  if (term) params.set('q', term);
+  if (pos) params.set('pos', pos);
+  const res = await fetch(`${GIF_API}/${term ? 'search' : 'featured'}?${params}`, { signal: AbortSignal.timeout(8000) });
+  if (!res.ok) throw new Error('KLIPY respondeu ' + res.status);
+  const body = await res.json();
+  const results = (body.results || []).map((item) => {
+    const gif = item.media_formats?.gif, tiny = item.media_formats?.tinygif || gif;
+    if (!GIF_MEDIA.test(gif?.url) || !GIF_MEDIA.test(tiny?.url)) return null;
+    return {
+      id: String(item.id), title: String(item.content_description || '').slice(0, 120),
+      url: gif.url, w: gif.dims?.[0] || null, h: gif.dims?.[1] || null,
+      preview: tiny.url, pw: tiny.dims?.[0] || null, ph: tiny.dims?.[1] || null,
+    };
+  }).filter(Boolean);
+  const data = { results, next: String(body.next || '') };
+  if (gifSearches.size > 300) gifSearches.delete(gifSearches.keys().next().value);
+  gifSearches.set(cacheKey, { at: Date.now(), data });
+  return data;
 }
 
 function validName(name) {
@@ -420,6 +458,16 @@ async function handle(req, res) {
     return reply(res, 200, {});
   }
 
+  if (route === 'GET /gifs') {
+    if (!process.env.KLIPY_API_KEY) return reply(res, 503, { error: 'A busca de GIFs ainda não foi configurada (falta KLIPY_API_KEY no servidor)' });
+    try {
+      return reply(res, 200, await searchGifs(clean(url.searchParams.get('q'), 50), clean(url.searchParams.get('pos'), 100)));
+    } catch (error) {
+      console.error('Busca de GIFs:', error.message);
+      return reply(res, 502, { error: 'Não deu para buscar GIFs agora' });
+    }
+  }
+
   if (route === 'GET /embed') {
     return reply(res, 200, { embed: await findGif(clean(url.searchParams.get('url'), 2000)) });
   }
@@ -475,7 +523,7 @@ async function handle(req, res) {
   if (route === 'POST /reactions') {
     const body = await readJson(req);
     const key = String(body.reaction ?? '');
-    if (!REACTIONS.has(key)) return reply(res, 400, { error: 'Reação inválida' });
+    if (!validReaction(key)) return reply(res, 400, { error: 'Reação inválida' });
     const message = await db.getMessage(Number(body.id) || 0);
     if (!message) return reply(res, 404, { error: 'Mensagem não encontrada' });
     const on = Boolean(body.on);

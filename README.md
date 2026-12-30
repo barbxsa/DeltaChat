@@ -23,6 +23,7 @@ As tabelas são criadas sozinhas na primeira vez que o servidor sobe, junto com 
 | `DATABASE_URL` | Conexão com o MySQL numa URL só (`mysql://usuario:senha@host:porta/banco`). A Hostinger cria esta sozinha ao ligar o banco ao app |
 | `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD`, `DB_NAME` | Conexão campo a campo. Se preenchidas, têm prioridade sobre `DATABASE_URL` |
 | `TURN_URL`, `TURN_USERNAME`, `TURN_CREDENTIAL` | Opcional. Servidor TURN para calls e tela funcionarem em redes mais fechadas. `TURN_URL` aceita vários endereços separados por vírgula |
+| `KLIPY_API_KEY` | Opcional. Chave da KLIPY para a busca de GIFs (botão GIF e reações com GIF). Grátis em https://partner.klipy.com (API Keys). Sem ela, a busca avisa que não foi configurada |
 | `INVITE_CODE` | Opcional. Se tiver valor, só cria conta quem informar esse código |
 | `PORT` | Opcional. Porta do servidor (padrão 3000) |
 
